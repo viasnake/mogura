@@ -62,6 +62,7 @@ sub startup {
         }
     );
     $routes->get('/scans/:id')->to(cb => sub { $self->_show_scan(@_) });
+    $routes->get('/scans/:id/removal')->to(cb => sub { $self->_removal_status(@_) });
     $routes->post('/scans/:id/tags')->to(cb => sub { $self->_update_tags(@_) });
     $routes->post('/scans/:id/note')->to(cb => sub { $self->_update_note(@_) });
     $routes->get('/scans/:id/download/:kind')->to(cb => sub { $self->_download_artifact(@_) });
@@ -113,7 +114,7 @@ sub _exclusion_reasons {
             qr/\A(?:Ambiguous filesystem|Partition table present)/,
             $controller->l('ambiguous_layout')
         ],
-        [qr/\AOnly ext4/, $controller->l('unsupported_filesystem')],
+        [qr/\AUnsupported filesystem/, $controller->l('unsupported_filesystem')],
         [qr/\ABIOS boot partition:/, $controller->l('bios_boot')],
         [qr/\ACannot resolve scanner storage:/, $controller->l('storage_unresolved')],
     );
@@ -247,20 +248,32 @@ sub _submission_response {
     return $controller->redirect_to("/scans/$id");
 }
 
+sub _removal_status {
+    my ($self, $c) = @_;
+    my $scan = $self->store->get($c->stash('id')) or return $c->reply->not_found;
+    my $ttl = $self->store->inventory_ttl($scan->{scanner_id});
+    my $host = ($scan->{target}{kind} // '') eq 'host';
+    my $safe = !$host && $ttl && $self->store->can_disconnect($scan);
+    return $c->render(
+        json => {
+            id => $scan->{id},
+            connection => $c->l($ttl ? 'online' : 'offline'),
+            removal =>
+                $c->l($host ? 'system_volume' : $safe ? 'can_disconnect' : 'do_not_disconnect'),
+            valid_for_ms => $safe ? int($ttl * 1000) : 0,
+        }
+    );
+}
+
 sub _show_scan {
     my ($self, $controller) = @_;
 
     my $scan = $self->store->get($controller->param('id'));
     return $controller->reply->not_found unless $scan;
 
-    my ($seen) = $self->store->db->selectrow_array(
-        'SELECT seen FROM scanners WHERE id=? AND digest IS NOT NULL',
-        undef, $scan->{scanner_id});
-    $scan->{online} = ($seen // 0) >= time - 30;
+    $scan->{online} = $self->store->inventory_ttl($scan->{scanner_id}) > 0;
     my $host = ($scan->{target}{kind} // '') eq 'host';
     $scan->{removal} = $host ? 'system_volume' : 'do_not_disconnect';
-    $scan->{removal} = 'can_disconnect'
-        if !$host && $scan->{online} && $self->store->can_disconnect($scan);
     my $artifacts = $self->_artifacts($scan->{id});
     my (%versions, %result_states);
     my $results = Mogura::Server::Results->new(state => $self->store->state);

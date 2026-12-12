@@ -93,6 +93,8 @@ use Mogura::Scanner::Scan;
 
     has [qw(failure events arguments)];
     has timeouts => sub { [] };
+    has db_updates => 0;
+    has 'match_env';
 
     sub run {
         my ($self, $arguments, %options) = @_;
@@ -101,6 +103,17 @@ use Mogura::Scanner::Scan;
             if ($self->failure // '') eq 'stop-at-version' && $arguments->[1] eq 'version';
         return Mojo::JSON::encode_json({version => 'test'}) if $arguments->[1] eq 'version';
         push @{$self->timeouts}, $options{timeout};
+        if ($arguments->[1] eq 'db' && $arguments->[2] eq 'update') {
+            die 'Spool limit applied to database update' if defined $options{file_limit};
+            die 'Update started before unmount'
+                if @{$self->events}
+                && $self->events->[0] eq 'mount'
+                && $self->events->[-1] ne 'unmount';
+            $self->db_updates($self->db_updates + 1);
+            die 'Update failed' if ($self->failure // '') eq 'offline';
+            kill 'TERM', $$ if ($self->failure // '') eq 'stop-at-update';
+            return '';
+        }
         if ($arguments->[0] =~ /syft$/) {
             $self->arguments($arguments);
             push @{$self->events}, 'syft';
@@ -110,6 +123,7 @@ use Mogura::Scanner::Scan;
         }
         else {
             push @{$self->events}, 'grype';
+            $self->match_env($options{env});
             die 'Grype DB download failed' if ($self->failure // '') eq 'grype';
             $self->_write_grype_result($options{stdout});
         }
@@ -175,7 +189,7 @@ sub scan_case {
         exclude_paths => ['/srv/backups'],
         command_timeout => 79
     );
-    my $store = Mogura::Scanner::Spool->new(config => $config);
+    my $store = Mogura::Scanner::Spool->new(config => $config, file_limit => 1048576);
     my $events = [];
     my $disk_class = ($kind // '') eq 'host' ? 'HostScanDisk' : 'ScanDisk';
     my $disk = $disk_class->new(failure => $failure, events => $events);
@@ -190,6 +204,23 @@ sub scan_case {
     my $scan = $scanner->run({id => $id, tags => ['sample'], note => '', token => ('a' x 64)});
     return ($scan, $store, $events, $directory, $tools);
 }
+
+subtest 'Metadata and log limits apply to encoded bytes' => sub {
+    my $dir = tempdir(CLEANUP => 1);
+    my $config = Mogura::Scanner::Config->new(state => $dir);
+    my $store = Mogura::Scanner::Spool->new(config => $config, file_limit => 128);
+    my $id = 'e' x 32;
+    $store->save({id => $id, status => 'queued'});
+    eval { $store->save({id => $id, error => chr(0x3042) x 40}) };
+    like($@, qr/Spool file limit/, 'Reject oversized metadata');
+    is($store->get($id)->{status}, 'queued', 'Keep the previous record intact');
+    $store->log($id, 'first');
+    my $log = $store->artifact($id, 'log');
+    my $before = $log->slurp;
+    eval { $store->log($id, chr(0x3042) x 30) };
+    like($@, qr/Spool file limit/, 'Include existing bytes in the log limit');
+    is($log->slurp, $before, 'No partial line appended');
+};
 
 # Reject unsafe targets and verify cleanup at every failure boundary.
 for my $failure (qw(identity readonly options mount syft)) {
@@ -331,10 +362,28 @@ for my $kind ('clone', 'host') {
         push @sent, $args->[$index + 1] if $args->[$index] eq '--exclude';
     }
     is_deeply(\@sent, $scan->{exclusions}, "$kind persists its actual exclusions");
-    is_deeply($tools->timeouts, [79, 79], "$kind applies command_timeout to Syft and Grype");
+    is_deeply($tools->timeouts, [79, 79, 79], "$kind times out Syft, DB update and matching");
+    is($tools->db_updates, 1, "$kind updates the database before matching");
+    is($tools->match_env->{GRYPE_DB_AUTO_UPDATE}, 'false', 'No update during limited matching');
     for my $pattern ('./srv/backups', './var/log', './var/crash', './var/lib/systemd/coredump') {
         ok(grep($_ eq $pattern, @sent), "$kind excludes $pattern");
     }
+}
+
+{
+    my ($scan, undef, undef, undef, $tools) = scan_case('offline');
+    is($scan->{status}, 'completed', 'A validated cached database remains usable offline');
+    like(join(' ', @{$scan->{warnings}}), qr/Grype database update failed/,
+        'Report update failure');
+    is($tools->match_env->{GRYPE_DB_VALIDATE_AGE}, 'true', 'Cached DB age is still checked');
+    is($tools->match_env->{GRYPE_DB_VALIDATE_BY_HASH_ON_START}, 'true',
+        'Cached DB hash is checked');
+}
+
+{
+    my ($scan, undef, $events) = scan_case('stop-at-update');
+    is($scan->{status}, 'interrupted', 'Cancellation is not swallowed by the update fallback');
+    is_deeply($events, [qw(mount syft unmount)], 'No matching after interruption');
 }
 
 # Guest absolute symlinks resolve inside the guest; separate /var is reported.

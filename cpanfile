@@ -1,4 +1,4 @@
-requires 'perl', '5.034000';
+requires 'perl', '5.026000';
 
 # Runtime dependencies are locked, including transitive modules, by Carton.
 requires 'Mojolicious', '9.42';

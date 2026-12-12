@@ -2,9 +2,15 @@ package Mogura::Scanner::Spool;
 use Mojo::Base -base;
 use Mojo::File qw(path);
 use IO::Handle;
+use Encode qw(encode_utf8);
 use Mojo::JSON qw(decode_json encode_json);
 use Mogura::Protocol qw(valid_id now artifact_name);
-has 'config';
+has [qw(config file_limit)];
+
+sub _check_size {
+    my ($self, $size) = @_;
+    die 'Spool file limit exceeded' if defined $self->file_limit && $size > $self->file_limit;
+}
 
 sub directory {
     my ($self, $id) = @_;
@@ -14,9 +20,11 @@ sub directory {
 
 sub write_record {
     my ($self, $path, $value) = @_;
+    my $bytes = encode_json($value);
+    $self->_check_size(length $bytes);
     my $tmp = "$path.tmp";
     open my $fh, '>:raw', $tmp or die "Open $tmp: $!";
-    print {$fh} encode_json($value) or die "Write $tmp: $!";
+    print {$fh} $bytes or die "Write $tmp: $!";
     $fh->flush && $fh->sync or die "Sync $tmp: $!";
     close $fh or die "Close $tmp: $!";
     rename $tmp, $path or die "Publish $path: $!";
@@ -47,8 +55,10 @@ sub artifact {
 
 sub log {
     my ($self, $id, $message) = @_;
-    open my $fh, '>>:encoding(UTF-8)', $self->directory($id)->child('scan.log') or die "Log: $!";
-    print {$fh} now() . " $message\n";
+    my $bytes = encode_utf8(now() . " $message\n");
+    open my $fh, '>>:raw', $self->directory($id)->child('scan.log') or die "Log: $!";
+    $self->_check_size((-s $fh) + length $bytes);
+    print {$fh} $bytes or die "Log: $!";
     close $fh or die "Log: $!";
 }
 1;

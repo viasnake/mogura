@@ -301,6 +301,20 @@ my $inventory =
 my $host_token = 'e' x 64;
 $inventory->{host} = {kind => 'host', selectable => 1, token => $host_token};
 save_inventory($store, $inventory);
+subtest 'Incomplete discovery allows only an explicit live scan' => sub {
+    local $inventory->{host}{identity} = {kind => 'host'};
+    local $inventory->{errors} = ['Unresolved host storage'];
+    save_inventory($store, $inventory);
+    ok($store->selectable('fixture', $host_token), 'Live root remains available');
+    ok(!$store->selectable('fixture', $token), 'Do not allow an attached volume');
+    $t->get_ok('/inventory')
+        ->status_is(200)
+        ->element_exists('input[data-target-kind="host"]:not([disabled]):not([checked])');
+    local $inventory->{blocked} = ['/run/mogura/mounts/fixture'];
+    save_inventory($store, $inventory);
+    ok(!$store->selectable('fixture', $host_token), 'Pending cleanup blocks the live root');
+};
+save_inventory($store, $inventory);
 my %host_form = (
     csrf_token => $csrf,
     scan_id => Mogura::Server::random_id(),
@@ -501,6 +515,27 @@ subtest 'Disconnecting a disk accounts for all its partitions' => sub {
         is($db->submit($id, $scanner, $token, [], ''), 202, "Queue partition on $scanner");
         return $id;
     };
+    subtest 'Sibling partitions wait without blocking an independent disk' => sub {
+        my $first = $submit->('fixture', $a);
+        my $run = Mogura::Server::random_id();
+        ok($db->claim('fixture', $first, $run), 'Start the first partition');
+        my $waiting = $submit->('fixture', $b);
+        my $free = $submit->('fixture', $other);
+        is($db->offer('fixture')->{id}, $free, 'Offer the independent disk');
+        ok(!$db->claim('fixture', $waiting, $run), 'Recheck the disk when claiming');
+        ok($db->cancel($free), 'Remove the independent job');
+        ok(!$db->offer('fixture'), 'Sibling remains queued');
+        my $end = {phase => 'finished', status => 'partial', cleanup_status => 'needs_cleanup'};
+        ok($db->update_run('fixture', $first, $run, {%$end, sequence => 1}, 1));
+        ok(!$db->offer('fixture'), 'Pending cleanup still holds the disk');
+        ok(
+            $db->update_run(
+                'fixture', $first, $run, {%$end, sequence => 2, cleanup_status => 'unmounted'}, 1
+            )
+        );
+        is($db->offer('fixture')->{id}, $waiting, 'Offer sibling after unmount');
+        ok($db->cancel($waiting), 'Clear queued job');
+    };
     my $id = $submit->('fixture', $a);
     my $run = Mogura::Server::random_id();
     my $final =
@@ -508,9 +543,14 @@ subtest 'Disconnecting a disk accounts for all its partitions' => sub {
     ok($db->claim('fixture', $id, $run) && $db->update_run('fixture', $id, $run, $final, 1));
     my $page = sub {
         my ($safe, $why) = @_;
-        $web->get_ok("/scans/$id")->status_is(200);
-        like($web->tx->res->text,
-            $safe ? qr/Safe to disconnect/ : qr/Do not disconnect this disk/, $why);
+        $web->get_ok("/scans/$id")
+            ->status_is(200)
+            ->text_is('[data-removal]', 'Do not disconnect this disk.');
+        $web->get_ok("/scans/$id/removal")->status_is(200)->header_is('Cache-Control', 'no-store');
+        my $state = $web->tx->res->json;
+        is($state->{removal}, $safe ? 'Safe to disconnect' : 'Do not disconnect this disk.', $why);
+        is($state->{valid_for_ms} > 0 ? 1 : 0,
+            $safe, 'Only a current positive check has a lifetime');
     };
     $submit->('remote', $b);
     $submit->('fixture', $other);
@@ -551,10 +591,19 @@ subtest 'Disconnecting a disk accounts for all its partitions' => sub {
     $snapshot->{updated_at} = time - 60;
     save_inventory($db, $snapshot);
     $page->(0, 'Stale inventory cannot confirm removal');
+    $snapshot->{updated_at} = time + 300;
+    save_inventory($db, $snapshot);
+    $page->(0, 'Inventory from a future timestamp cannot confirm removal');
+    ok(!$db->selectable('fixture', $a), 'The same clock check applies to submission');
     delete $snapshot->{updated_at};
     save_inventory($db, $snapshot);
     $db->db->do("UPDATE scanners SET seen=NULL WHERE id='fixture'");
     $page->(0, 'An offline scanner cannot confirm removal');
+    $web->get_ok("/scans/$id/removal?lang=ja")
+        ->status_is(200)
+        ->json_is('/removal', 'ディスクを取り外さないでください。')
+        ->json_is('/connection', 'オフライン');
+    $web->get_ok('/scans/missing/removal')->status_is(404);
 };
 
 done_testing;

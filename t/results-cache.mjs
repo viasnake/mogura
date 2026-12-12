@@ -8,7 +8,7 @@ import {chromium} from 'playwright';
 
 // Use real IndexedDB transactions, Blob persistence and worker lifetimes.
 // An in-memory API mock cannot establish rollback or reopen behavior.
-const scripts = new Map(await Promise.all(['i18n.js', 'result-cache.js', 'results-worker.js', 'results.js'].map(async name => [name, await readFile(`lib/Mogura/Server/public/${name}`)])));
+const scripts = new Map(await Promise.all(['i18n.js', 'mogura.js', 'result-cache.js', 'results-worker.js', 'results.js'].map(async name => [name, await readFile(`lib/Mogura/Server/public/${name}`)])));
 const catalogs = Object.fromEntries(await Promise.all(['ja', 'en'].map(async locale => [locale, JSON.parse(await readFile(`lib/Mogura/Server/public/locales/${locale}.json`, 'utf8'))])));
 const requests = [];
 let pending = 0;
@@ -22,6 +22,12 @@ const server = createServer((request, response) => {
   if (script) {
     response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
     response.end(script);
+    return;
+  }
+  if (url.pathname === '/disk') {
+    response.setHeader('Content-Type', 'text/html; charset=utf-8');
+    response.end(`<dd data-connection data-unknown="Unknown">Online</dd>
+      <dd data-removal="disk">Wait</dd><textarea></textarea><script src="/mogura.js"></script>`);
     return;
   }
   if (url.pathname.endsWith('/rebuild')) {
@@ -76,6 +82,29 @@ const open = async () => {
 let page;
 try {
   page = await open();
+  await test('disk removal expires and fails closed without replacing drafts', async () => {
+    const tab = await context.newPage();
+    await tab.clock.install();
+    let ttl = 2000;
+    await tab.route('**/scans/disk/removal', route => ttl === null
+      ? route.abort()
+      : route.fulfill({json: {id: 'disk', connection: 'Online', removal: 'Safe', valid_for_ms: ttl}}));
+    await tab.goto(origin + '/disk');
+    const check = text => tab.waitForFunction(value => document.querySelector('[data-removal]').textContent === value, text);
+    await check('Safe');
+    await tab.fill('textarea', 'draft');
+    await tab.clock.fastForward(2100);
+    await check('Wait');
+    ttl = 30000;
+    await tab.clock.fastForward(3000);
+    await check('Safe');
+    ttl = null;
+    await tab.clock.fastForward(5000);
+    await check('Wait');
+    assert.equal(await tab.locator('[data-connection]').textContent(), 'Unknown');
+    assert.equal(await tab.inputValue('textarea'), 'draft');
+    await tab.close();
+  });
   await test('separate compressed caches survive browser close and reopen', async () => {
     assert.deepEqual(await page.evaluate(async () => {
       const result = {revision: 'v1', total: 1, count: 1, start: 0, rows: [['日本語', 'b', 'c', 'd', 'e']]};

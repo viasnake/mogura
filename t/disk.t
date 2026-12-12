@@ -55,7 +55,7 @@ my %parents = ('8:1' => {'8:0' => 1}, '253:0' => {'8:1' => 1}, '8:17' => {'8:16'
 
     sub run {
         my ($self, $arguments) = @_;
-        die 'Unknown column START' if grep { /\bSTART\b/ } @$arguments;
+        die 'Unavailable column' if grep { /\b(?:START|MOUNTPOINTS)\b/ } @$arguments;
         return $self->json;
     }
 }
@@ -105,6 +105,33 @@ is_deeply(
 ok($discovered_targets->[0]{selectable}, 'A clone discovered without START remains selectable');
 is($discovered_targets->[0]{identity}{partition}{start},
     2048, 'Partition identity retains the numeric start sector');
+
+subtest 'sysfs links reveal dependencies missing from the lsblk tree' => sub {
+    my $partition = $sysfs->child('8:17');
+    my $mapper = $sysfs->child('253:0');
+    $partition->child('dev')->spurt("8:17\n");
+    $mapper->child('slaves')->make_path;
+    symlink $partition, $mapper->child('slaves', 'sdb1') or die $!;
+    symlink $mapper, $partition->child('holders', 'dm-0') or die $!;
+
+    my ($devices, $parents) = $discovery_disk->_read_block_devices;
+    $devices->{'253:0'} = {type => 'lvm', 'maj:min' => '253:0'};
+    my %busy;
+    $discovery_disk->_read_sysfs($devices, $parents, \%busy);
+    ok($parents->{'253:0'}{'8:17'}, 'Follow the slave link to its backing partition');
+    ok($busy{'8:17'}, 'A holder makes the partition busy even without a mount');
+    my $disk = $discovery_disk->classify($devices, $parents, \%busy, [], 'boot');
+    ok(
+        !grep($_->{selectable}, @{$disk->{disks}[0]{targets}}),
+        'No partition on the referenced disk can be selected'
+    );
+
+    $partition->child('dev')->spurt("invalid\n");
+    eval { $discovery_disk->_read_sysfs($devices, $parents, {}) };
+    like($@, qr/Invalid backing device/, 'Unidentified backing storage stops discovery');
+    unlink $partition->child('holders', 'dm-0') or die $!;
+};
+
 my $discovered_token = $discovered_targets->[0]{token};
 $sysfs->child('8:18', 'start')->spurt("1024\n");
 $discovery_disk->_read_sysfs($discovered, $discovered_parents, {});
@@ -139,6 +166,23 @@ like(
 );
 ok($clone->{targets}[0]{selectable}, 'Independent ext4 clone can be selected');
 
+{
+    local $nodes{'8:16'}{diskseq} = 0;
+    ok(!classify()->{disks}[1]{targets}[0]{selectable}, 'Reject zero disk sequence');
+}
+
+subtest 'A live root remains available without block discovery' => sub {
+    no warnings 'redefine';
+    local *Mogura::Scanner::Disk::mount_table = sub {
+        return [{target => '/', fstype => 'overlay', source => 'overlay', number => '0:42'}];
+    };
+    local *Mogura::Scanner::Disk::_read_block_devices = sub { die 'No block devices' };
+    my $live = $disk->inventory;
+    is_deeply($live->{disks}, [], 'No attached device is offered');
+    like($live->{errors}[0], qr/No block devices/, 'Discovery warning retained');
+    is($disk->resolve($live->{host}{token})->{kind}, 'host', 'Resolve the root without lsblk');
+};
+
 # A BIOS boot partition may coexist with data but must never become a scan
 # target or bypass disk-wide host-use and identity checks.
 {
@@ -151,7 +195,7 @@ ok($clone->{targets}[0]{selectable}, 'Independent ext4 clone can be selected');
         start => 34,
     };
     local $parents{'8:18'} = {'8:16' => 1};
-    for my $filesystem ('ext4', 'xfs') {
+    for my $filesystem (qw(ext2 ext3 ext4 xfs squashfs erofs)) {
         local $nodes{'8:17'}{fstype} = $filesystem;
         for my $empty ('', undef) {
             local $nodes{'8:18'}{fstype} = $empty;
@@ -333,6 +377,25 @@ my $target = {
 };
 ok(eval { $verified->verify_mount($target, '/example/mount'); 1 },
     'Actual kernel option aliases are accepted');
+
+subtest 'Verify the actual driver and flags for each filesystem' => sub {
+    for my $fs (qw(ext2 ext3 ext4 xfs squashfs erofs)) {
+        my $driver = $fs =~ /^ext/ ? 'ext4' : $fs;
+        my $flags =
+            $fs =~ /^ext/ ? 'ro,noload,nodev,nosuid,noexec'
+            : $fs eq 'xfs' ? 'ro,norecovery,nouuid,nodev,nosuid,noexec'
+            : 'ro,nodev,nosuid,noexec';
+        is($disk->options($fs), $flags, "Require read-only options for $fs");
+        local $target->{fstype} = $fs;
+        local $verified->entries->[0]{fstype} = $driver;
+        local $verified->entries->[0]{options} = $flags;
+        ok(eval { $verified->verify_mount($target, '/example/mount'); 1 }, "Verify $fs");
+        $verified->entries->[0]{fstype} = 'tmpfs';
+        eval { $verified->verify_mount($target, '/example/mount') };
+        like($@, qr/source verification/, 'Reject another driver');
+    }
+};
+
 $verified->entries->[0]{options} = 'ro,nodev,nosuid,noexec';
 eval { $verified->verify_mount($target, '/example/mount') };
 like($@, qr/Missing mount safety option/,

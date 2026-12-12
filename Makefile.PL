@@ -32,7 +32,7 @@ WriteMakefile(
     ABSTRACT => 'Read-only Linux disk SBOM and vulnerability inspection with a web UI',
     AUTHOR => 'Takuya Oshima <admin@viasnake.com>',
     LICENSE => 'apache_2_0',
-    MIN_PERL_VERSION => '5.034000',
+    MIN_PERL_VERSION => '5.026000',
     CONFIGURE_REQUIRES => {'ExtUtils::MakeMaker' => '6.64'},
     PREREQ_PM => {
         'Mojolicious' => '9.42',

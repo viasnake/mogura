@@ -6,7 +6,9 @@ use Mojo::File qw(path);
 use Mojo::JSON qw(to_json from_json);
 use Mogura::Protocol qw(random_id valid_id now artifact_name);
 use Mogura::Server::Tags;
+use Time::HiRes ();
 
+use constant INVENTORY_TTL => 30;
 use constant BLOCKS_REMOVAL => q{finished=0 OR
     COALESCE(json_extract(record, '$.cleanup_status'), '') NOT IN ('unmounted', 'not_needed')};
 
@@ -90,24 +92,48 @@ sub inventories {
             {
                 %{from_json($_->{inventory} // '{"disks":[]}')},
                     scanner_id => $_->{id},
-                    stale => ($_->{seen} // 0) <
-                    time - 30
+                    stale => !_remaining_time($_->{seen})
             }
         } @$rows
     ];
 }
 
+sub _remaining_time {
+    my ($seen) = @_;
+    return 0 unless defined $seen;
+    my $age = Time::HiRes::time() - $seen;
+    return 0 if $age < 0 || $age >= INVENTORY_TTL;
+    return INVENTORY_TTL - $age;
+}
+
+sub inventory_ttl {
+    my ($self, $scanner) = @_;
+    return _remaining_time(
+        $self->db->selectrow_array(
+            'SELECT seen FROM scanners WHERE id=? AND digest IS NOT NULL',
+            undef, $scanner
+        )
+    );
+}
+
 sub selectable {
     my ($self, $scanner, $token) = @_;
-    my ($json) = $self->db->selectrow_array(
-        'SELECT inventory FROM scanners WHERE id=? AND digest IS NOT NULL AND seen>=?',
-        undef, $scanner, time - 30);
-    return unless $json;
+    my ($json, $seen) = $self->db->selectrow_array(
+        'SELECT inventory,seen FROM scanners WHERE id=? AND digest IS NOT NULL',
+        undef, $scanner);
+    return unless $json && _remaining_time($seen);
     my $inv = from_json($json);
-    return if @{$inv->{blocked} // []} || @{$inv->{errors} // []};
-    my @targets = grep { $_ && $_->{selectable} && ($_->{token} // '') eq $token }
+    return if @{$inv->{blocked} // []};
+    my @matches = grep { $_ && $_->{selectable} && ($_->{token} // '') eq $token }
         ($inv->{host}, map { @{$_->{targets}} } @{$inv->{disks}});
-    return @targets == 1 ? $targets[0] : undef;
+    return unless @matches == 1;
+
+    # Only the live root can be scanned without a complete block-device map.
+    if (@{$inv->{errors} // []}) {
+        my $host = $inv->{host} or return;
+        return unless $matches[0] == $host && ($host->{identity}{kind} // '') eq 'host';
+    }
+    return $matches[0];
 }
 
 # Linux assigns a disk sequence to the whole attachment for the lifetime of a boot.
@@ -215,12 +241,35 @@ sub pending_cancellations {
     );
 }
 
+sub _busy_attachments {
+    my ($self, $scanner) = @_;
+    my $jobs = $self->db->prepare(
+        q{SELECT json_extract(record,'$.target') FROM jobs
+          WHERE scanner=? AND run IS NOT NULL AND (} . BLOCKS_REMOVAL . ')'
+    );
+    $jobs->execute($scanner);
+    my %busy;
+    while (my $row = $jobs->fetchrow_arrayref) {
+        my $key = _attachment(from_json($row->[0])) // next;
+        $busy{$key} = 1;
+    }
+    return \%busy;
+}
+
 sub offer {
     my ($self, $scanner) = @_;
-    return $self->db->selectrow_hashref(
-        'SELECT id,token FROM jobs WHERE scanner=? AND run IS NULL AND finished=0 ORDER BY created,id LIMIT 1',
-        undef, $scanner
+    my $queue = $self->db->prepare(
+        q{SELECT id,token,json_extract(record,'$.target') FROM jobs
+          WHERE scanner=? AND run IS NULL AND finished=0 ORDER BY created,id}
     );
+    $queue->execute($scanner);
+    my $busy;
+    while (my $row = $queue->fetchrow_arrayref) {
+        my $key = _attachment(from_json($row->[2]));
+        next if defined $key && ($busy //= $self->_busy_attachments($scanner))->{$key};
+        return {id => $row->[0], token => $row->[1]};
+    }
+    return;
 }
 
 sub claim {
@@ -229,7 +278,8 @@ sub claim {
         sub {
             my ($db) = @_;
             my $row = $db->selectrow_hashref(
-                q{SELECT run,token,finished,json_extract(record,'$.status') AS status FROM jobs WHERE scanner=? AND id=?},
+                q{SELECT run,token,finished,json_extract(record,'$.status') AS status,
+                  json_extract(record,'$.target') AS target FROM jobs WHERE scanner=? AND id=?},
                 undef, $scanner, $id
             ) or return;
             if (defined $row->{run}) {
@@ -238,6 +288,8 @@ sub claim {
                 return 1;
             }
             return 'expired' if $row->{finished};
+            my $key = _attachment(from_json($row->{target}));
+            return if defined $key && $self->_busy_attachments($scanner)->{$key};
             unless ($self->selectable($scanner, $row->{token})) {
                 $db->do(
                     q{UPDATE jobs SET finished=1,record=json_set(record,'$.status','failed','$.phase','finished','$.error','Target no longer available','$.cleanup_status','not_needed') WHERE id=?},

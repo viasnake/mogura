@@ -12,12 +12,12 @@ DISTRIBUTIONS
       Scalar::Util 1.2
       Test::More 0
       constant 1.17
-  Cpanel-JSON-XS-4.80
-    pathname: R/RU/RURBAN/Cpanel-JSON-XS-4.80.tar.gz
+  Cpanel-JSON-XS-4.84
+    pathname: R/RU/RURBAN/Cpanel-JSON-XS-4.84.tar.gz
     provides:
-      Cpanel::JSON::XS 4.80
-      Cpanel::JSON::XS::Boolean 4.80
-      Cpanel::JSON::XS::Type 4.80
+      Cpanel::JSON::XS 4.84
+      Cpanel::JSON::XS::Boolean 4.84
+      Cpanel::JSON::XS::Type 4.84
     requirements:
       Carp 0
       Config 0
@@ -128,8 +128,8 @@ DISTRIBUTIONS
       Constant::Generate 0.16
       ExtUtils::MakeMaker 0
       Test::More 0
-  Mojolicious-9.53
-    pathname: S/SR/SRI/Mojolicious-9.53.tar.gz
+  Mojolicious-9.55
+    pathname: S/SR/SRI/Mojolicious-9.55.tar.gz
     provides:
       Mojo undef
       Mojo::Asset undef
@@ -199,7 +199,7 @@ DISTRIBUTIONS
       Mojo::UserAgent::Transactor undef
       Mojo::Util undef
       Mojo::WebSocket undef
-      Mojolicious 9.53
+      Mojolicious 9.55
       Mojolicious::Command undef
       Mojolicious::Command::Author::cpanify undef
       Mojolicious::Command::Author::generate undef

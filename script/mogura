@@ -9,7 +9,7 @@ BEGIN {
         delete @ENV{qw(IFS CDPATH ENV BASH_ENV)};
         if ($> == 0) {
             die "Use an absolute path for the privileged CLI\n" unless $program =~ m{\A/};
-            %ENV = (PATH => '/usr/sbin:/usr/bin:/sbin:/bin', HOME => '/root', LANG => 'C.UTF-8');
+            %ENV = (PATH => '/usr/sbin:/usr/bin:/sbin:/bin', HOME => '/root', LANG => 'C');
             chdir '/' or die "chdir: $!";
         }
         exec {$perl} $perl, '-f', '-e',
