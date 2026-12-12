@@ -3,7 +3,7 @@ use Mojo::Base -base;
 use Cwd qw(abs_path);
 use Fcntl qw(:flock F_SETFD);
 use POSIX qw(WNOHANG);
-use Time::HiRes qw(time sleep);
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC sleep);
 use Mojo::File qw(path);
 use Mojo::JSON qw(decode_json);
 use Mogura::Protocol qw(random_id valid_id now);
@@ -12,6 +12,10 @@ use Mogura::Scanner::Spool;
 use Mogura::Scanner::Disk;
 use Mogura::Scanner::Scan;
 use Mogura::Scanner::Client;
+
+# Three artifacts, the log and scan metadata share each slot's reservation.
+use constant FILES_PER_SLOT => 5;
+use constant MIN_FILE_LIMIT => 65536;
 
 has config => sub { Mogura::Scanner::Config->new };
 has client => sub { Mogura::Scanner::Client->new(config => shift->config) };
@@ -22,6 +26,7 @@ has scan => sub {
     Mogura::Scanner::Scan->new(config => $self->config, store => $self->spool, disk => $self->disk);
 };
 has active => sub { {} };
+sub _clock { clock_gettime(CLOCK_MONOTONIC) }
 
 sub initialize {
     my ($self) = @_;
@@ -182,18 +187,18 @@ sub _capacity {
     return 0 unless $available =~ /\n\s*(\d+)\s*\z/;
     my $free = $1 - 16 * 1024**2;
     my $reserved = 0;
-    $reserved += ($_->{limit} // 0) * 5 for values %{$self->active};
+    $reserved += ($_->{limit} // 0) * FILES_PER_SLOT for values %{$self->active};
     my $budget = $self->config->spool_limit - $used - $reserved;
     $free -= $reserved;
     $budget = $free if $free < $budget;
 
-    # Divide among concurrent scans and four output streams. prlimit enforces
-    # the reservation in the tools even if the parent loses its connection.
+    # jobs is a ceiling. A smaller budget can still support fewer scans.
     my $slots = $self->config->jobs - grep { $_->{slot} } values %{$self->active};
-    return 0 unless $slots;
-    my $limit = int($budget / ($slots * 5));
-    $limit = 4 * 1024**3 if $limit > 4 * 1024**3;
-    return $limit >= 65536 ? $limit : 0;
+    my $affordable = int($budget / (FILES_PER_SLOT * MIN_FILE_LIMIT));
+    $slots = $affordable if $slots > $affordable;
+    return 0 if $slots < 1;
+    my $limit = int($budget / ($slots * FILES_PER_SLOT));
+    return $limit > 4 * 1024**3 ? 4 * 1024**3 : $limit;
 }
 
 sub _identify {
@@ -221,7 +226,7 @@ sub tick {
     $self->_reap_children;
     my ($pending, $blocked) = $self->_reconcile_spool;
     $self->_send_inventory($pending, $blocked)
-        if @$blocked || time >= ($self->{inventory_due} // 0);
+        if @$blocked || _clock() >= ($self->{inventory_due} // 0);
     return if @$blocked;
     $self->_claim_and_start($pending);
 }
@@ -232,10 +237,21 @@ sub _reap_children {
     for my $id (keys %$active) {
         next unless waitpid($active->{$id}{pid}, WNOHANG) > 0;
         my $child = delete $active->{$id};
-        next if $child->{slot};
-        my $delay = $? ? ($self->{delivery_delay} || 1) * 2 : 0;
-        $self->{delivery_delay} = $delay > 30 ? 30 : $delay;
-        $self->{delivery_due} = time + $self->{delivery_delay};
+        if ($child->{slot}) {
+
+            # An inventory taken while mounted would reject the next partition.
+            delete $self->{inventory_due};
+            next;
+        }
+        if ($?) {
+            my $retry = $self->{delivery_retry}{$id} //= {};
+            my $delay = ($retry->{delay} // 1) * 2;
+            $retry->{delay} = $delay > 30 ? 30 : $delay;
+            $retry->{due} = _clock() + $retry->{delay};
+        }
+        else {
+            delete $self->{delivery_retry}{$id};
+        }
     }
 }
 
@@ -248,6 +264,9 @@ sub _reconcile_spool {
     my @blocked = grep { !$owned{$_} } @$mounts;
     my %pending;
     my $sending = grep { !$_->{slot} } values %$active;
+    my ($next_id, $transfer, $next_due);
+    my $now = _clock();
+
     for my $dir ($self->_records) {
         my $id = $dir->basename;
         my $file = $dir->child('intent.json');
@@ -285,10 +304,16 @@ sub _reconcile_spool {
             if $scan->{cleanup_status} eq 'needs_cleanup'
             && -f $receipt
             && (decode_json($receipt->slurp)->{complete} // 0) == $scan->{sequence};
-        next if $sending || time < ($self->{delivery_due} // 0);
-        $self->_fork_job($id, sub { $self->_transfer($dir, $intent, $scan) }, 0);
-        $sending = 1;
+        next if $sending;
+
+        # Keep one sender, but let other jobs pass a failed delivery.
+        my $due = ($self->{delivery_retry}{$id} // {})->{due} // 0;
+        next if $due > $now || (defined $next_due && $due >= $next_due);
+        $next_id = $id;
+        $transfer = sub { $self->_transfer($dir, $intent, $scan) };
+        $next_due = $due;
     }
+    $self->_fork_job($next_id, $transfer, 0) if $transfer;
     return (\%pending, \@blocked);
 }
 
@@ -313,7 +338,7 @@ sub _send_inventory {
         # This direct child cannot have its PID reused before we reap it.
         $child->{stop_sent} = kill 'TERM', $child->{pid};
     }
-    $self->{inventory_due} = time + $self->config->inventory_interval;
+    $self->{inventory_due} = _clock() + $self->config->inventory_interval;
 }
 
 sub _claim_and_start {
@@ -347,8 +372,7 @@ sub _claim_and_start {
     $self->_fork_job(
         $id,
         sub {
-            local $SIG{XFSZ} = 'IGNORE';
-            $self->scan->command->run(['/usr/bin/prlimit', '--pid', "$$", "--fsize=$limit:$limit"]);
+            $self->spool->file_limit($limit);
             $self->scan->cache_slot($slot)->run($intent);
         },
         $slot

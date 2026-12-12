@@ -1,5 +1,21 @@
 # Running Mogura
 
+## Supported layouts
+
+Run both components on x86_64 or aarch64 Linux with 64-bit Perl 5.26 or later. Prefer a Perl build maintained by your distribution or upstream. The server needs no block devices.
+
+| Scanner target | Requirements and scope |
+| --- | --- |
+| Running host | Reads the mounted `/` even when it uses LVM, Btrfs or an overlay. Other mounts are excluded. A stale inventory or pending mount cleanup blocks all jobs. |
+| Attached disk | Use an independent copy. Select one root on a whole disk or a GPT or DOS/MBR partition. The kernel must expose `diskseq` and `BLKGETDISKSEQ` (Linux 5.15 or a distribution backport). The disk needs a serial or WWN. |
+| ext2, ext3, ext4 | Uses the ext4 driver with journal replay disabled. |
+| XFS | Suppresses log recovery and allows duplicate filesystem UUIDs. |
+| SquashFS, EROFS | Requires the corresponding read-only filesystem driver. |
+
+Each mount requires `ro,nodev,nosuid,noexec` and read-only block devices. A disk may also contain an EFI system partition, a GPT BIOS boot partition or inactive swap. Unknown layouts or unresolved scanner storage prevent attached-disk scans. Mogura does not assemble LVM or RAID, unlock LUKS, or mount attached Btrfs, ZFS or NTFS volumes. The scanner never follows the guest's fstab to mount additional volumes.
+
+For a live scan, select the system volume explicitly when disk discovery fails. For an attached disk, inspect the scanner's inventory first. Check the serial, filesystem, active holders and mounts. The OS inside a disk copy needs no Perl installation. Package detection depends on the files visible to Syft. Vulnerability coverage depends on the distribution and version supported by Grype.
+
 ## Server
 
 Run `mogura server` as the account that owns the results. It creates its SQLite database under `$XDG_STATE_HOME/mogura` (default `~/.local/state/mogura`). Use the same `--state DIR` on the server and its token administration commands when choosing another location. Back up this directory with the server stopped. Raw artifacts are immutable. Search indexes can be rebuilt from the scan page.
@@ -24,10 +40,23 @@ Transfer the file privately to the scanner host. Install it there as root with m
 
 ## Install and start the scanner
 
-Use a dedicated Linux VM with automount disabled. Attach only independent copies. Do not attach production volumes. These examples target Ubuntu Server 22.04 or 24.04 on amd64.
+Use a dedicated Linux VM with automount disabled. Attach only independent copies. Keep production volumes off the scanner. The scanner uses procfs, sysfs, util-linux, GNU coreutils, Syft and Grype. Ensure that the operating system reports filesystem types and serial numbers in `lsblk`.
+
+On Debian or Ubuntu, install the build tools and system utilities with APT.
 
 ```sh
-sudo apt install perl cpanminus build-essential libssl-dev curl ca-certificates util-linux mount xfsprogs
+sudo apt install perl cpanminus build-essential libssl-dev curl ca-certificates util-linux mount coreutils
+```
+
+On Fedora, use DNF.
+
+```sh
+sudo dnf install perl-core perl-App-cpanminus gcc make openssl-devel curl ca-certificates util-linux util-linux-core coreutils
+```
+
+Install the scanner and token.
+
+```sh
 sudo install -d -m 0755 -o root -g root /opt/mogura-perl /etc/mogura
 sudo install -m 0600 -o root -g root ./lab-a.token /etc/mogura/scanner-token
 sudo /usr/bin/cpanm --local-lib-contained /opt/mogura-perl --exclude-vendor ./Mogura-0.02.tar.gz
@@ -54,7 +83,7 @@ CLI options override YAML, which overrides the defaults. You can also start the 
 | `syft`, `grype` | `/usr/local/bin/syft`, `/usr/local/bin/grype` | Trusted executable paths |
 | `jobs` | 2 | Concurrent scans, from 1 to 64 |
 | `spool_limit` | 8589934592 | Spool budget in bytes, from 1048576 to 9999999999999 |
-| `command_timeout` | 3600 | Seconds per Syft or Grype analysis command |
+| `command_timeout` | 3600 | Seconds per command, including separate Grype database update and matching commands |
 | `upload_timeout` | 300 | Seconds for the whole HTTP request for one file |
 | `exclude_paths` | `[]` | Additional literal paths relative to the scanned root |
 
@@ -62,32 +91,41 @@ Keep state and runtime private and root-owned. Preserve the state directory, sca
 
 ## Syft and Grype
 
-On Ubuntu amd64, install both tools in `/usr/local/bin` before starting the scanner.
+Install the build for the scanner's CPU architecture. The same binaries inspect guest files for other architectures.
 
 ```sh
 (
   set -eu
-  cd "$(mktemp -d)"
-
-  curl -fLO https://github.com/anchore/syft/releases/download/v1.55.0/syft_1.55.0_linux_amd64.tar.gz
-  curl -fLO https://github.com/anchore/syft/releases/download/v1.55.0/syft_1.55.0_checksums.txt
-  sha256sum --check --ignore-missing syft_1.55.0_checksums.txt
-  tar -xzf syft_1.55.0_linux_amd64.tar.gz syft
-  sudo install -o root -g root -m 0755 syft /usr/local/bin/syft
-
-  curl -fLO https://github.com/anchore/grype/releases/download/v0.121.0/grype_0.121.0_linux_amd64.tar.gz
-  curl -fLO https://github.com/anchore/grype/releases/download/v0.121.0/grype_0.121.0_checksums.txt
-  sha256sum --check --ignore-missing grype_0.121.0_checksums.txt
-  tar -xzf grype_0.121.0_linux_amd64.tar.gz grype
-  sudo install -o root -g root -m 0755 grype /usr/local/bin/grype
+  case "$(uname -m)" in
+    x86_64) arch=amd64 ;;
+    aarch64) arch=arm64 ;;
+    *) exit 1 ;;
+  esac
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  cd "$work"
+  for release in syft:1.57.2 grype:0.122.1; do
+    tool=${release%:*}
+    version=${release#*:}
+    base="https://github.com/anchore/$tool/releases/download/v$version"
+    archive="${tool}_${version}_linux_${arch}.tar.gz"
+    checksums="${tool}_${version}_checksums.txt"
+    curl -fsSLO "$base/$archive"
+    curl -fsSLO "$base/$checksums"
+    sha256sum --check --ignore-missing "$checksums"
+    tar -xzf "$archive" "$tool"
+    sudo install -o root -g root -m 0755 "$tool" "/usr/local/bin/$tool"
+  done
 )
 ```
 
 ## Capacity and recovery
 
-The scanner divides available space between output files and scan slots. Allow extra space for each slot's Grype database. A tool that reaches its per-file limit fails the scan. Provision the server separately for retained artifacts, incoming uploads and search indexes.
+The scanner divides spool space between output files and scan slots. It starts fewer scans when space is tight. Each slot reserves space for five files, with a minimum of 64 KiB per file. A tool that reaches its per-file limit fails that step. Provision the server separately for retained artifacts, incoming uploads and search indexes.
 
-Select **Cancel scan** on the scan page to remove a queued job or stop a running scan. An offline scanner receives the request when it reconnects. Check the mount status before disconnecting a disk.
+Allow additional space for each slot's Grype database and temporary update files. After releasing the disk, the scanner runs `grype db update` outside the spool file limit. If an update fails, the scan records a warning and attempts matching with the cached database. Grype must still validate its age and hash. Without a valid database the scan retains the SBOM and reports a partial result.
+
+Select **Cancel scan** on the scan page to remove a queued job or stop a running scan. An offline scanner receives the request when it reconnects. Reload the page after the scan finishes. For an unmounted disk the page rechecks removal every five seconds while visible. A positive indication requires JavaScript and a current scanner inventory. Keep the disk connected if the check fails.
 
 Stop either process with SIGTERM or Ctrl-C. Keep the scanner spool during an outage. A restart reconciles started jobs against local locks and mountinfo. Unconfirmed deliveries retry after reconnection. If a scan is interrupted, inspect its status before submitting another job.
 

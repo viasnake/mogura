@@ -132,7 +132,7 @@
         <dt class="text-slate-500"><%= l('scanner') %></dt>
         <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= $scan->{scanner_id} %></dd>
         <dt class="text-slate-500"><%= l('connection') %></dt>
-        <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= l($scan->{online} ? 'online' : 'offline') %></dd>
+        <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0" data-connection data-unknown="<%= l('unknown') %>"><%= l($scan->{online} ? 'online' : 'offline') %></dd>
         <dt class="text-slate-500"><%= l('scan_submitted_utc') %></dt>
         <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= date_time($scan->{created_at}) %></dd>
         <dt class="text-slate-500"><%= l('scan_started_utc') %></dt>
@@ -144,7 +144,11 @@
         <dt class="text-slate-500"><%= l('root_device') %></dt>
         <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= display($scan->{target}{partition}{name}) %></dd>
         <dt class="text-slate-500"><%= l($scan->{removal} eq 'system_volume' ? 'volume_type' : 'disk_removal') %></dt>
+        % if ($scan->{removal} ne 'system_volume' && $scan->{cleanup_status} eq 'unmounted') {
+        <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0" data-removal="<%= $scan->{id} %>" role="status"><%= l('do_not_disconnect') %></dd>
+        % } else {
         <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= l($scan->{removal}) %></dd>
+        % }
         <dt class="text-slate-500"><%= l('serial_number') %></dt>
         <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= display($scan->{target}{disk}{serial}) %></dd>
         <dt class="text-slate-500"><%= l('wwn') %></dt>

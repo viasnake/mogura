@@ -6,7 +6,8 @@ For a pull request, describe the problem, the change, and its impact. Include th
 
 ## Develop
 
-Run from the repository root on x86_64 or aarch64 Linux with 64-bit Perl, mise, and `build-essential` installed.
+Run from the repository root on x86_64 or aarch64 Linux with 64-bit Perl 5.26 or later, mise, a C toolchain, make and OpenSSL development headers installed.
+The development interpreter and Carton snapshot pin the build environment. The versions in `Makefile.PL` and `cpanfile` are minimum requirements.
 `Makefile.PL` stops on unsupported platforms with the `OS unsupported` diagnostic recognized by CPAN Testers as NA. Test failures on supported Linux builds are bugs to investigate and fix.
 
 ```sh
@@ -41,6 +42,8 @@ make disttest
 make dist
 SH
 ```
+
+The Linux workflow runs the suite on Perl 5.26, 5.32 and 5.44 on x86_64 and the distribution Perl on aarch64. For a release, exercise a disposable disk copy in an isolated VM on each architecture. Verify the reported filesystem driver, mount options, block read-only flags, cancellation and unmount. Confirm that a disk with an active holder remains unavailable.
 
 Set `MOGURA_TEST_SYFT` to a Syft executable to exercise exclusion rules on temporary fixtures. The normal test suite uses local HTTP and simulated disk operations.
 

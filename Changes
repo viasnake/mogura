@@ -1,5 +1,19 @@
 Revision history for Mogura
 
+Unreleased
+    - Support 64-bit Perl 5.26 and later on x86_64 and aarch64 Linux.
+    - Scan attached ext2, ext3, SquashFS and EROFS filesystems.
+    - Allow live scans when block-device discovery is incomplete.
+    - Queue partitions on the same disk until the active scan releases it.
+    - Reject malformed result rows before publishing or accepting artifacts.
+    - Refresh CPAN and frontend dependencies and the Syft and Grype examples.
+    - Exclude disks referenced through sysfs holder and slave links.
+    - Recheck disk removal in open scan pages and withdraw stale confirmations.
+    - Update the Grype database separately from size-limited scan output.
+    - Retry failed deliveries independently while keeping a single sender.
+    - Run fewer simultaneous scans when spool space is limited.
+    - Use monotonic clocks for command deadlines and scanner scheduling.
+
 0.02
     - Require 64-bit Perl on x86_64 or aarch64 Linux for both the server and scanner.
     - Report unsupported platforms as NA to CPAN Testers during configuration.

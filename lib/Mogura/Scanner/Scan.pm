@@ -374,6 +374,7 @@ sub _prepare_tools {
     my $options = {
         cwd => "$work",
         timeout => $self->config->command_timeout,
+        file_limit => $self->store->file_limit,
         log => '' . $directory->child('scan.log'),
         env => {
             SYFT_CHECK_FOR_APP_UPDATE => 'false',
@@ -457,6 +458,24 @@ sub _match_vulnerabilities {
     my ($self, $scan, $tool_config, $options) = @_;
 
     $self->phase($scan, 'vulnerabilities');
+
+    # Database files live outside the spool and can be larger than an entire
+    # scan slot. Only the update runs without the artifact size limit.
+    my $cache = path($options->{env}{GRYPE_DB_CACHE_DIR})->make_path({mode => 0700});
+    my $updated = eval {
+        $self->command->run(
+            [$self->config->grype, 'db', 'update', '--config', "$tool_config"],
+            cwd => "$cache",
+            timeout => $options->{timeout},
+            env => $options->{env},
+        );
+        1;
+    };
+    die "Scan interrupted by stop request\n" if $self->{stop_requested};
+    unless ($updated) {
+        push @{$scan->{warnings}}, 'Grype database update failed: ' . substr($@, 0, 1024);
+    }
+
     my $directory = $self->store->directory($scan->{id});
     my $output = $directory->child('vulnerabilities.grype.json.part');
     $self->command->run(
@@ -465,6 +484,7 @@ sub _match_vulnerabilities {
             '--config', "$tool_config", '-o', 'json',
         ],
         %$options,
+        env => {%{$options->{env}}, GRYPE_DB_AUTO_UPDATE => 'false'},
         stdout => "$output"
     );
 

@@ -116,4 +116,26 @@ Mogura::ResultStream->read($large, 'syft', sub { push @rows, $_[0] });
 is($rows[0]{name}, $name, 'UTF-8 and escapes survive chunk boundaries');
 is($scanner->valid_artifact($large, 'syft')->{descriptor}{name},
     'syft', 'Syft validation uses streaming envelope');
+
+subtest 'Reject unindexable rows before publishing' => sub {
+    my $path = path($root, 'rows.json');
+    for my $case (
+        ['syft', {artifacts => [undef]}],
+        ['syft', {artifacts => [{locations => [1]}]}],
+        ['grype', {matches => [{artifact => []}]}],
+        ['grype', {matches => [{vulnerability => {fix => {versions => {}}}}]}],
+        ['cdx', {bomFormat => 'CycloneDX', specVersion => '1.6', components => [1]}]
+        )
+    {
+        my ($kind, $body) = @$case;
+        $path->spurt(encode_json({descriptor => {name => $kind}, source => {}, %$body}));
+        eval { Mogura::ResultStream->valid_artifact($path, $kind) };
+        like($@, qr/Invalid result row/, "Reject invalid $kind data during validation");
+        eval {
+            Mogura::ResultStream->read($path, $kind, sub { die 'Invalid row delivered' });
+        };
+        like($@, qr/Invalid result row/, "Reject invalid $kind data before indexing");
+    }
+};
+
 done_testing;

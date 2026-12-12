@@ -1,6 +1,8 @@
 # Mogura
 
-Inspect a Linux host or an attached ext4 or XFS disk with Syft and Grype. Both the server and scanner require Linux on x86_64 or aarch64 and a 64-bit build of Perl 5.34 or later.
+Inspect a running Linux host or a copy of a Linux disk with Syft and Grype. Both the server and scanner require 64-bit Perl 5.26 or later on x86_64 or aarch64 Linux.
+
+The scanner can read an attached ext2, ext3, ext4, XFS, SquashFS or EROFS filesystem. Live scans read the mounted root directly. See [supported layouts](docs/operations.md#supported-layouts) for disk identification and mount requirements.
 
 Install the CPAN release and start the server as your regular user.
 

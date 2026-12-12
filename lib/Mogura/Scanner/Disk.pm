@@ -12,6 +12,16 @@ use Mogura::Scanner::Command;
 use constant BLKGETDISKSEQ => 0x80081280;
 use constant BIOS_BOOT_PARTITION_TYPE => '21686148-6449-6e6f-744e-656564454649';
 
+# Keep the on-disk type in the identity, even when several formats use one driver.
+my %DRIVER = (
+    ext2 => 'ext4',
+    ext3 => 'ext4',
+    ext4 => 'ext4',
+    xfs => 'xfs',
+    squashfs => 'squashfs',
+    erofs => 'erofs'
+);
+
 has 'config';
 has command => sub { Mogura::Scanner::Command->new };
 has app_root => sub { abs_path(__FILE__) };
@@ -62,6 +72,14 @@ sub mount_table {
 sub inventory {
     my ($self) = @_;
 
+    my $host = $self->host_target;
+    my $inventory = eval { $self->_disk_inventory($host) };
+    return $inventory if $inventory;
+    return {host => $host, disks => [], errors => ["Disk discovery failed: $@"]};
+}
+
+sub _disk_inventory {
+    my ($self, $host) = @_;
     my ($nodes, $parents) = $self->_read_block_devices;
     my %busy;
     my @errors;
@@ -71,13 +89,15 @@ sub inventory {
     $self->_read_sysfs($nodes, $parents, \%busy);
     for my $mount (@{$self->mount_table}) {
         $busy{$mount->{number}} = 'Mounted filesystem';
+        my $node = $nodes->{$mount->{number}} or next;
+        push @{$node->{mountpoints}}, $mount->{target};
     }
     $self->_protect_scanner_storage($nodes, \%busy, \@errors);
     $self->_exclude_active_swap($nodes, \%busy);
 
-    my $boot_id = path('/proc/sys/kernel/random/boot_id')->slurp;
+    my $boot_id = $host->{identity}{boot_id};
     my $inventory = $self->classify($nodes, $parents, \%busy, \@errors, $boot_id);
-    $inventory->{host} = $self->host_target;
+    $inventory->{host} = $host;
 
     # Display the live root on its physical disks, including every backing
     # disk of LVM / RAID. This annotation never changes clone eligibility.
@@ -128,8 +148,7 @@ sub _read_block_devices {
     my ($self) = @_;
 
     my @columns = qw(
-        NAME KNAME TYPE SIZE RO MAJ:MIN PKNAME FSTYPE UUID PARTUUID
-        PTTYPE PARTTYPE SERIAL WWN MODEL MOUNTPOINTS
+        NAME TYPE SIZE MAJ:MIN FSTYPE UUID PARTUUID PTTYPE PARTTYPE SERIAL WWN
     );
     my $json = $self->command->run(
         [
@@ -169,8 +188,7 @@ sub _read_sysfs {
         my $device_directory = path($self->sysfs_root, $number);
         die "Missing sysfs device $number" unless -d $device_directory;
 
-        # Ubuntu 22.04's lsblk has no START column. sysfs exposes the same
-        # offset in 512-byte sectors; missing partition geometry must fail closed.
+        # sysfs reports the partition offset in 512-byte sectors.
         if ($nodes->{$number}{type} eq 'part') {
             my $start = $device_directory->child('start')->slurp;
             $start =~ s/\s+\z//;
@@ -178,12 +196,14 @@ sub _read_sysfs {
             $nodes->{$number}{start} = 0 + $start;
         }
 
-        for my $slave ($device_directory->child('slaves')->list->each) {
+        # The kernel exposes both relationships as links to directories.
+        for my $slave ($device_directory->child('slaves')->list({dir => 1})->each) {
             my $backing_number = path($slave, 'dev')->slurp;
             chomp $backing_number;
+            die "Invalid backing device for $number" unless $backing_number =~ /\A\d+:\d+\z/;
             $parents->{$number}{$backing_number} = 1;
         }
-        if ($device_directory->child('holders')->list->size) {
+        if ($device_directory->child('holders')->list({dir => 1})->size) {
             $busy->{$number} = 'Referenced by device-mapper / RAID or another block device';
         }
 
@@ -294,7 +314,7 @@ sub _disk_exclusion_reasons {
     push @reasons, $excluded->{$number} if $excluded->{$number};
 
     my $hardware_id = ($disk->{serial} // '') || ($disk->{wwn} // '');
-    my $has_sequence = ($disk->{diskseq} // '') =~ /\A\d+\z/;
+    my $has_sequence = ($disk->{diskseq} // '') =~ /\A[1-9][0-9]*\z/;
     unless (length($hardware_id) && $has_sequence) {
         push @reasons, 'No hardware serial / WWN or kernel disk sequence';
     }
@@ -317,7 +337,9 @@ sub _disk_exclusion_reasons {
         my $supported =
             $is_bios_boot_type
             ? $self->_is_bios_boot_partition($disk, $partition)
-            : $filesystem =~ /\A(?:ext4|xfs|swap)\z/ || ($is_efi && $filesystem eq 'vfat');
+            : exists $DRIVER{$filesystem}
+            || $filesystem eq 'swap'
+            || ($is_efi && $filesystem eq 'vfat');
         unless ($partition->{type} eq 'part' && $supported) {
             my $details = join(', ',
                 'PTTYPE=' . ($disk->{pttype} || '<empty>'),
@@ -350,8 +372,8 @@ sub _build_target {
     if ($self->_is_bios_boot_partition($disk, $filesystem)) {
         push @reasons, 'BIOS boot partition: bootloader only, not scanned';
     }
-    elsif (($filesystem->{fstype} // '') !~ /\A(?:ext4|xfs)\z/) {
-        push @reasons, 'Only ext4 / XFS root filesystems are supported';
+    elsif (!exists $DRIVER{$filesystem->{fstype} // ''}) {
+        push @reasons, 'Unsupported filesystem';
     }
 
     # Serial/WWN identify the hardware; boot ID and disk sequence distinguish
@@ -421,8 +443,7 @@ sub verify_sequence {
 sub _disk_sequence {
     my ($self, $handle) = @_;
 
-    # Ubuntu 22.04's blockdev lacks --getdiskseq. Query the held descriptor
-    # directly so hotplug cannot redirect this check to a replacement device.
+    # Query the held descriptor so hotplug cannot redirect this check.
     my $sequence = pack('Q', 0);
     ioctl($handle, BLKGETDISKSEQ, $sequence) or die "Read kernel disk sequence: $!";
     return unpack('Q', $sequence);
@@ -447,9 +468,10 @@ sub options {
 
     # Read-only alone can still replay a journal or log. Suppress recovery
     # explicitly, without modifying UUIDs or repairing the guest filesystem.
-    return 'ro,noload,nodev,nosuid,noexec' if $filesystem eq 'ext4';
-    return 'ro,norecovery,nouuid,nodev,nosuid,noexec' if $filesystem eq 'xfs';
-    die 'Unsupported filesystem';
+    my $driver = $DRIVER{$filesystem} or die 'Unsupported filesystem';
+    return 'ro,noload,nodev,nosuid,noexec' if $driver eq 'ext4';
+    return 'ro,norecovery,nouuid,nodev,nosuid,noexec' if $driver eq 'xfs';
+    return 'ro,nodev,nosuid,noexec';
 }
 
 sub mount {
@@ -457,7 +479,7 @@ sub mount {
     $self->command->run(
         [
             '/usr/bin/mount', '--no-canonicalize',
-            '-t', $target->{fstype},
+            '-t', $DRIVER{$target->{fstype}},
             '-o', $self->options($target->{fstype}),
             '--', $self->device_path($target, 1),
             "$mountpoint"
@@ -476,7 +498,8 @@ sub verify_mount {
         unless @mounts == 1
         && $mounts[0]{root} eq '/'
         && $mounts[0]{number} eq $target->{'maj:min'}
-        && $mounts[0]{fstype} eq $target->{fstype};
+        && exists $DRIVER{$target->{fstype}}
+        && $mounts[0]{fstype} eq $DRIVER{$target->{fstype}};
     my %actual = map { $_ => 1 } split /,/, $mounts[0]{options};
     for my $required (split /,/, $self->options($target->{fstype})) {
 

@@ -3,6 +3,14 @@ use strict;
 use warnings;
 use parent 'JSON::SL::Tuba';
 
+# Only check containers that the search index dereferences. Optional fields
+# may be absent or null. Array elements must match their declared shape.
+my %ROW_SHAPE = (
+    artifacts => {locations => [{}]},
+    matches => {artifact => {}, vulnerability => {fix => {versions => []}}},
+    components => {},
+);
+
 # Retain the envelope and one result at a time. Tool metadata outside the
 # descriptor is validated by the parser but never materialized in Perl.
 sub read {
@@ -56,6 +64,19 @@ sub on_any {
     my $depth = @$stack;
     my $key = $info->{Key};
     my $item = $depth == 2 && ($stack->[1]{key} // '') eq $self->{array};
+    my $shape;
+    if ($item) {
+        $shape = $ROW_SHAPE{$self->{array}};
+    }
+    elsif ($depth && (my $parent = $stack->[-1]{shape})) {
+        if (ref $parent eq 'ARRAY') {
+            $shape = $parent->[0];
+        }
+        elsif ($type ne '~' && defined $key) {
+            $shape = $parent->{$key};
+        }
+    }
+    die 'Invalid result row' if $shape && $type ne (ref $shape eq 'HASH' ? '{' : '[');
     my $collect =
         !$depth
         || ($depth == 1 && ($key // '') eq 'descriptor')
@@ -84,13 +105,17 @@ sub on_any {
         else { push @$parent, $value; }
     }
     if ($container) {
-        my $bounded = ($depth == 1 && ($key // '') eq 'descriptor') || ($item && $self->{consume});
+        my $bounded = ($depth == 1 && ($key // '') eq 'descriptor') || $item;
         $self->{collect_start} = $self->{offset} if $bounded;
         push @$stack,
-            {bounded => $bounded, key => $key, collect => $collect, item => $item, value => $value};
-    }
-    elsif ($item && $self->{consume}) {
-        $self->{consume}->($value);
+            {
+            bounded => $bounded,
+            key => $key,
+            collect => $collect,
+            item => $item,
+            value => $value,
+            shape => $shape
+            };
     }
 }
 

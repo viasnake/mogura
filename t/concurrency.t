@@ -42,7 +42,6 @@ use Mogura::Protocol qw(random_id);
 
     sub run {
         return "Avail\n9999999999\n" if $_[1][0] eq '/usr/bin/df';
-        return '' if $_[1][0] eq '/usr/bin/prlimit';
         die 'Unexpected external command';
     }
 
@@ -206,7 +205,6 @@ ok($store->owns('east', $a, $intent->{run}) && !$intent->{started},
     ok(!$store->artifact($a, 'log'), 'Disconnected upload has no receipt');
 }
 $east->client->fail_upload(1);
-$east->{delivery_delay} = 0; # Previous successful delivery reset the backoff.
 $root->child('west/pause')->spurt('');
 $east->tick;
 $west->tick;
@@ -235,7 +233,7 @@ ok(
     until_true(
         sub {
             $east->tick;
-            ($east->{delivery_delay} // 0) > 0;
+            exists $east->{delivery_retry}{$a};
         }
     ),
     'Transfer failure retains local files'
@@ -309,6 +307,73 @@ my $pending = $west->spool->directory($crashed->{id})->child('pending')->open('>
 truncate $pending, $west->config->spool_limit or die $!;
 close $pending or die $!;
 is($west->_capacity, 0, 'Unsent data at the spool limit prevents new scans');
+
+subtest 'A small spool limits parallelism without stalling the queue' => sub {
+    my $cfg = Mogura::Scanner::Config->new(
+        state => "$root/small",
+        runtime => "$root/small-run",
+        jobs => 4,
+        spool_limit => 1048576
+    );
+    my $node = Mogura::Scanner->new(config => $cfg);
+    $node->scan->command(CapacityCommand->new);
+    my $limit = $node->_capacity;
+    cmp_ok($limit, '>=', 65536, 'An empty 1 MiB spool can start a scan');
+    for my $slot (1 .. 3) {
+        $node->active->{$slot} = {slot => $slot, limit => $limit};
+    }
+    is($node->_capacity, 0, 'Do not start a fourth scan without another reservation');
+    delete $node->active->{2};
+    is($node->_capacity, $limit, 'A released reservation can be reused');
+};
+
+subtest 'Refresh inventory when a scan releases its disk' => sub {
+    my $node = Mogura::Scanner->new;
+    $node->{inventory_due} = 1000;
+    my $pid = fork;
+    die "fork: $!" unless defined $pid;
+    POSIX::_exit(0) unless $pid;
+    $node->active->{fixture} = {pid => $pid, slot => 1};
+    ok(until_true(sub { $node->_reap_children; !keys %{$node->active} }), 'Worker exited');
+    ok(!defined $node->{inventory_due}, 'Refresh before claiming the next partition');
+};
+
+subtest 'A failed delivery cannot monopolize the sender' => sub {
+    my $config = Mogura::Scanner::Config->new(state => "$root/delivery", runtime => "$root/run");
+    my $node = Mogura::Scanner->new(config => $config, disk => FixtureDisk->new);
+    my ($first, $next) = ('1' x 32, '2' x 32);
+    for my $id ($first, $next) {
+        my $intent = {id => $id, run => random_id(), runtime => $config->runtime, started => 1};
+        my $dir = $node->spool->directory($id)->make_path;
+        $node->spool->write_record($dir->child('intent.json'), $intent);
+        $node->spool->save(
+            {id => $id, phase => 'finished', status => 'failed', cleanup_status => 'not_needed'});
+    }
+    no warnings 'redefine';
+    my $now = 100;
+    local *Mogura::Scanner::_clock = sub { $now };
+    local *Mogura::Scanner::_transfer = sub {
+        my ($self, $dir) = @_;
+        POSIX::_exit(1) if $dir->basename eq $first && $now == 100;
+        $dir->remove_tree;
+    };
+    $node->_reconcile_spool;
+    ok($node->active->{$first}, 'Attempt the first item');
+    ok(until_true(sub { $node->_reap_children; !keys %{$node->active} }), 'First transfer exited');
+    $node->_reconcile_spool;
+    ok($node->active->{$next}, 'A different item starts during retry backoff');
+    ok(until_true(sub { $node->_reap_children; !keys %{$node->active} }), 'Second transfer exited');
+    ok(-d $node->spool->directory($first) && !-d $node->spool->directory($next),
+        'Only the undelivered item remains');
+    $node->_reconcile_spool;
+    ok(!keys %{$node->active}, 'Success preserves the other retry deadline');
+    $now += 2;
+    $node->_reconcile_spool;
+    ok($node->active->{$first}, 'Retry the failed item once it is due');
+    ok(until_true(sub { $node->_reap_children; !keys %{$node->active} }), 'Retry exited');
+    ok(!-d $node->spool->directory($first) && !keys %{$node->{delivery_retry}},
+        'Success retires the spool and its retry state');
+};
 
 for my $node ($east, $west) { waitpid($_->{pid}, 0) for values %{$node->active} }
 done_testing;

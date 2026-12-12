@@ -44,6 +44,19 @@ $command->run(
 is(path($output)->slurp, '{"matches":[]}', 'Artifact stdout is separate from stderr');
 is(path("$dir/log")->slurp, 'warning', 'Warnings remain in scan log');
 
+subtest 'Only artifact producers inherit the spool file limit' => sub {
+    plan skip_all => 'prlimit unavailable' unless -x '/usr/bin/prlimit';
+    my $write = [
+        $^X, '-e', 'open my $f, ">", shift or die $!; truncate $f, 131072 or die $!',
+        "$dir/output"
+    ];
+    eval { $command->run($write, file_limit => 65536) };
+    like($@, qr/Command failed/, 'Reject output larger than its reservation');
+    cmp_ok(-s "$dir/output", '<=', 65536, 'No oversized file published');
+    $command->run($write);
+    is(-s "$dir/output", 131072, 'A separate cache command can write a larger file');
+};
+
 # Reaping the immediate child is insufficient if its descendants stay alive.
 my $descendant_program = <<'PERL';
 my $child = fork;

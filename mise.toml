@@ -1,6 +1,5 @@
-# mise manages the local development interpreter; production uses Ubuntu Perl.
 [tools]
-"aqua:skaji/relocatable-perl" = "5.38.2.0"
+"aqua:skaji/relocatable-perl" = "5.44.0.1"
 
 [env]
 PERL_CPANM_HOME = "{{config_root}}/.cache/cpanm"

@@ -1,0 +1,40 @@
+name: Test
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  perl:
+    name: Perl ${{ matrix.perl }} on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04]
+        perl: ['5.26', '5.32', '5.44']
+        include:
+          - runner: ubuntu-24.04-arm
+            perl: system
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shogo82148/actions-setup-perl@5ea674d4659deeadfc66a192e90a239404c012f2 # v1.44.6
+        if: matrix.perl != 'system'
+        with:
+          perl-version: ${{ matrix.perl }}
+      - name: Install cpanminus for system Perl
+        if: matrix.perl == 'system'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cpanminus libssl-dev
+      - name: Install dependencies
+        env:
+          NO_NETWORK_TESTING: '1'
+        run: cpanm --mirror https://cpan.metacpan.org --mirror-only -L local --installdeps .
+      - name: Run tests
+        run: |
+          export PERL5LIB="$PWD/local/lib/perl5"
+          perl Makefile.PL
+          make test

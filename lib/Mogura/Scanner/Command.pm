@@ -3,7 +3,7 @@ use Mojo::Base -base;
 
 use IO::Handle ();
 use POSIX qw(setsid WNOHANG);
-use Time::HiRes qw(time sleep);
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC sleep);
 
 sub run {
     my ($self, $arguments, %options) = @_;
@@ -73,7 +73,7 @@ sub _exec_child {
     # outside the guest, so neither tool discovers guest-controlled settings.
     %ENV = (
         PATH => '/usr/sbin:/usr/bin:/sbin:/bin',
-        LANG => 'C.UTF-8',
+        LANG => 'C',
         HOME => $directory,
         %{$options->{env} // {}},
     );
@@ -92,6 +92,9 @@ sub _exec_child {
     }
     close $writer;
 
+    if (defined(my $limit = $options->{file_limit})) {
+        $arguments = ['/usr/bin/prlimit', "--fsize=$limit:$limit", '--', @$arguments];
+    }
     exec {$arguments->[0]} @$arguments;
     die "exec $arguments->[0]: $!";
 }
@@ -99,7 +102,7 @@ sub _exec_child {
 sub _wait_for_exit {
     my ($self, $pid, $reader, $output, $executable, $timeout) = @_;
 
-    my $deadline = time + $timeout;
+    my $deadline = clock_gettime(CLOCK_MONOTONIC) + $timeout;
     while (1) {
 
         # Drain the pipe while the child is alive so verbose output cannot
@@ -109,7 +112,7 @@ sub _wait_for_exit {
             die 'Command output exceeds 16 MiB' if length($$output) > 16 * 1024 * 1024;
         }
         return $? if waitpid($pid, WNOHANG) == $pid;
-        die "Command timed out: $executable" if time >= $deadline;
+        die "Command timed out: $executable" if clock_gettime(CLOCK_MONOTONIC) >= $deadline;
         sleep 0.05;
     }
 }
@@ -122,9 +125,9 @@ sub _terminate_child {
     # A stop can arrive before setsid(), when no child process group exists.
     kill 'TERM', $pid;
 
-    my $deadline = time + 2;
+    my $deadline = clock_gettime(CLOCK_MONOTONIC) + 2;
     my $reaped;
-    while (time < $deadline) {
+    while (clock_gettime(CLOCK_MONOTONIC) < $deadline) {
         if (waitpid($pid, WNOHANG) == $pid) {
             $reaped = 1;
             last;
