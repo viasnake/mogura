@@ -66,7 +66,7 @@
                 % if (length($disk->{pttype} // '')) {
                 <span><%= l('partition_table') %>: <%= $disk->{pttype} %></span>
                 % }
-                <span class="ml-auto text-slate-600"><%= $is_system ? l('system') : $selectable ? l('selectable') : l('unselectable') %></span>
+                <span class="ml-auto text-slate-600"><%= $is_system ? l('system') : $selectable && !$unavailable ? l('selectable') : l('unselectable') %></span>
             </div>
             % if ($disk->{serial} || $disk->{wwn}) {
             <p class="mb-3 px-4 text-xs text-slate-600 wrap-anywhere">
