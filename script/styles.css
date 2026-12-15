@@ -52,7 +52,7 @@
 
 .finding-details-trigger { display: none; }
 
-@media (max-width: 374px) {
+@media (max-width: 639px) {
   .finding-id-label { display: none; }
   .finding-details-trigger {
     display: inline-flex;

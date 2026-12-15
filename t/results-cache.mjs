@@ -46,7 +46,7 @@ const server = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
     if (pending-- > 0) {response.writeHead(202); response.end('{"pending":1}'); return;}
     if (url.searchParams.get('version') === 'mobile') {
-      const rows = [['CVE-fixture', 'client-runtime', '1.0', 'High', '2.0'], ['CVE-fixture', 'server-runtime', '1.0', 'High', '2.1']];
+      const rows = [['CVE-fixture', 'enterprise-runtime-extension-network-client', '1.0', 'High', '2.0'], ['CVE-fixture', 'enterprise-runtime-extension-network-server', '1.0', 'High', '2.1']];
       response.end(JSON.stringify({revision: 'mobile', total: 2, count: 2, start: 0, rows}));
       return;
     }
@@ -90,23 +90,25 @@ let page;
 try {
   page = await open();
   await test('narrow results distinguish two packages with the same finding ID', async () => {
-    const tab = await context.newPage();
-    try {
-      await tab.setViewportSize({width: 320, height: 800});
-      await tab.goto(origin + '/ui?lang=en&mobile');
-      const matches = tab.locator('[data-result-table=matches]');
-      for (const [pkg, fix] of [['client-runtime', '2.0'], ['server-runtime', '2.1']]) {
-        const trigger = matches.getByRole('button', {name: 'Details for CVE-fixture: ' + pkg, exact: true});
-        await trigger.focus();
-        await tab.keyboard.press('Enter');
-        const dialog = tab.getByRole('dialog', {name: 'Finding details'});
-        assert.equal(await dialog.locator('[data-finding-field="1"]').textContent(), pkg);
-        assert.equal(await dialog.locator('[data-finding-field="4"]').textContent(), fix);
-        await tab.keyboard.press('Escape');
-        await dialog.waitFor({state: 'hidden'});
-        assert.equal(await trigger.evaluate(el => document.activeElement === el), true);
-      }
-    } finally { await tab.close(); }
+    for (const width of [320, 390]) {
+      const tab = await context.newPage();
+      try {
+        await tab.setViewportSize({width, height: 800});
+        await tab.goto(origin + '/ui?lang=en&mobile');
+        const matches = tab.locator('[data-result-table=matches]');
+        for (const [pkg, fix] of [['enterprise-runtime-extension-network-client', '2.0'], ['enterprise-runtime-extension-network-server', '2.1']]) {
+          const trigger = matches.getByRole('button', {name: 'Details for CVE-fixture: ' + pkg, exact: true});
+          await trigger.focus();
+          await tab.keyboard.press('Enter');
+          const dialog = tab.getByRole('dialog', {name: 'Finding details'});
+          assert.equal(await dialog.locator('[data-finding-field="1"]').textContent(), pkg);
+          assert.equal(await dialog.locator('[data-finding-field="4"]').textContent(), fix);
+          await tab.keyboard.press('Escape');
+          await dialog.waitFor({state: 'hidden'});
+          assert.equal(await trigger.evaluate(el => document.activeElement === el), true);
+        }
+      } finally { await tab.close(); }
+    }
   });
 
   await test('disk removal expires and fails closed without replacing drafts', async () => {
