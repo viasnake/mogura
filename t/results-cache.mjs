@@ -8,7 +8,7 @@ import {chromium} from 'playwright';
 
 // Use real IndexedDB transactions, Blob persistence and worker lifetimes.
 // An in-memory API mock cannot establish rollback or reopen behavior.
-const scripts = new Map(await Promise.all(['i18n.js', 'mogura.js', 'result-cache.js', 'results-worker.js', 'results.js'].map(async name => [name, await readFile(`lib/Mogura/Server/public/${name}`)])));
+const scripts = new Map(await Promise.all(['i18n.js', 'mogura.js', 'result-cache.js', 'results-worker.js', 'results.js', 'mogura.css'].map(async name => [name, await readFile(`lib/Mogura/Server/public/${name}`)])));
 const catalogs = Object.fromEntries(await Promise.all(['ja', 'en'].map(async locale => [locale, JSON.parse(await readFile(`lib/Mogura/Server/public/locales/${locale}.json`, 'utf8'))])));
 const requests = [];
 let pending = 0;
@@ -20,7 +20,7 @@ const server = createServer((request, response) => {
   if (url.pathname.startsWith('/scans/')) requests.push(url.href);
   const script = scripts.get(url.pathname.slice(1));
   if (script) {
-    response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+    response.setHeader('Content-Type', url.pathname.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
     response.end(script);
     return;
   }
@@ -45,6 +45,11 @@ const server = createServer((request, response) => {
   if (url.pathname.includes('/results/')) {
     response.setHeader('Content-Type', 'application/json');
     if (pending-- > 0) {response.writeHead(202); response.end('{"pending":1}'); return;}
+    if (url.searchParams.get('version') === 'mobile') {
+      const rows = [['CVE-fixture', 'client-runtime', '1.0', 'High', '2.0'], ['CVE-fixture', 'server-runtime', '1.0', 'High', '2.1']];
+      response.end(JSON.stringify({revision: 'mobile', total: 2, count: 2, start: 0, rows}));
+      return;
+    }
     const total = 12050;
     const start = Number(url.searchParams.get('start') || 0);
     const query = url.searchParams.get('query');
@@ -56,12 +61,14 @@ const server = createServer((request, response) => {
   }
   if (url.pathname === '/ui' || url.pathname === '/build-ui') {
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
+    const mobile = url.searchParams.has('mobile');
     const locale = url.searchParams.get('lang') === 'en' ? 'en' : 'ja';
     const messages = JSON.stringify(catalogs[locale]).replaceAll('&', '&amp;').replaceAll('\"', '&quot;').replaceAll('<', '&lt;');
-    response.end(`<html lang="${locale}"><body><textarea id="draft"></textarea>${['packages', 'matches'].map(kind => `
-      <section data-result-table="${kind}" data-source="${url.pathname === '/build-ui' && kind === 'matches' ? '' : `/scans/a/results/${kind}?version=v1`}">
+    response.end(`<html lang="${locale}"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/mogura.css"><body><textarea id="draft"></textarea>${['packages', 'matches'].map(kind => `
+      <section data-result-table="${kind}" data-source="${url.pathname === '/build-ui' && kind === 'matches' ? '' : `/scans/a/results/${kind}?version=${mobile ? 'mobile' : 'v1'}`}">
         <input data-result-search disabled><span data-result-count></span><p data-result-status>読み込み中…</p>
         <div data-result-viewport style="height:572px;overflow:auto" hidden><table><thead><tr>${[0,1,2,3,4].map(column => `<th><button data-sort="${column}" disabled>Sort<span data-sort-indicator></span></button></th>`).join('')}</tr></thead><tbody></tbody></table></div>
+        ${mobile && kind === 'matches' ? '<dialog data-finding-details aria-label="Finding details"><dl><dt>Package</dt><dd data-finding-field="1"></dd><dt>Fixed version</dt><dd data-finding-field="4"></dd></dl><form method="dialog"><button autofocus>Close</button></form></dialog>' : ''}
         <nav data-result-pager hidden><button data-page-step="-1">前へ</button><span data-page-range></span><button data-page-step="1">次へ</button></nav>
       </section>`).join('')}${url.pathname === '/build-ui' ? '<form action="/scans/a/results/matches/rebuild" data-result-build="matches"><button>一覧を作成</button><span data-build-message></span><progress data-build-progress hidden></progress></form>' : ''}<span data-cache-status hidden></span><button data-clear-cache disabled>Clear</button><script src="/i18n.js" data-messages="${messages}"></script><script src="/results.js"></script></body></html>`);
     return;
@@ -82,6 +89,26 @@ const open = async () => {
 let page;
 try {
   page = await open();
+  await test('narrow results distinguish two packages with the same finding ID', async () => {
+    const tab = await context.newPage();
+    try {
+      await tab.setViewportSize({width: 320, height: 800});
+      await tab.goto(origin + '/ui?lang=en&mobile');
+      const matches = tab.locator('[data-result-table=matches]');
+      for (const [pkg, fix] of [['client-runtime', '2.0'], ['server-runtime', '2.1']]) {
+        const trigger = matches.getByRole('button', {name: 'Details for CVE-fixture: ' + pkg, exact: true});
+        await trigger.focus();
+        await tab.keyboard.press('Enter');
+        const dialog = tab.getByRole('dialog', {name: 'Finding details'});
+        assert.equal(await dialog.locator('[data-finding-field="1"]').textContent(), pkg);
+        assert.equal(await dialog.locator('[data-finding-field="4"]').textContent(), fix);
+        await tab.keyboard.press('Escape');
+        await dialog.waitFor({state: 'hidden'});
+        assert.equal(await trigger.evaluate(el => document.activeElement === el), true);
+      }
+    } finally { await tab.close(); }
+  });
+
   await test('disk removal expires and fails closed without replacing drafts', async () => {
     const tab = await context.newPage();
     await tab.clock.install();

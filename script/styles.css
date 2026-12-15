@@ -1,3 +1,91 @@
 @import "tailwindcss" source(none);
 @source "../lib/Mogura/Server/templates";
 @source "../lib/Mogura/Server/public/*.js";
+@media (max-width: 639px) {
+  [data-result-table="matches"] {
+    --finding-id-width: 112px;
+    --finding-package-width: 88px;
+  }
+
+  [data-result-table="matches"] th:nth-child(-n+2),
+  [data-result-table="matches"] tbody tr:not([data-spacer]) td:nth-child(-n+2) {
+    position: sticky;
+    z-index: 1;
+    padding-inline: 8px;
+  }
+
+  [data-result-table="matches"] th:first-child,
+  [data-result-table="matches"] tbody tr:not([data-spacer]) td:first-child {
+    left: 0;
+    width: var(--finding-id-width);
+  }
+
+  [data-result-table="matches"] th:nth-child(2),
+  [data-result-table="matches"] tbody tr:not([data-spacer]) td:nth-child(2) {
+    left: var(--finding-id-width);
+    width: var(--finding-package-width);
+    box-shadow: 1px 0 var(--color-slate-200);
+  }
+
+  [data-result-table="matches"] tbody tr:not([data-spacer]) td:nth-child(-n+2) {
+    background: var(--color-white);
+  }
+
+  [data-result-table="matches"] th:last-child {
+    width: 106px;
+  }
+
+  [data-result-table="matches"] th:nth-child(2) button,
+  [data-result-table="matches"] th:last-child button {
+    white-space: normal;
+    line-height: 1.2;
+  }
+}
+
+@media (max-width: 374px) {
+  [data-result-table="matches"] th:nth-child(2),
+  [data-result-table="matches"] tbody tr:not([data-spacer]) td:nth-child(2) {
+    position: static;
+    box-shadow: none;
+  }
+}
+
+.finding-details-trigger { display: none; }
+
+@media (max-width: 374px) {
+  .finding-id-label { display: none; }
+  .finding-details-trigger {
+    display: inline-flex;
+    align-items: center;
+    height: 40px;
+    color: var(--color-blue-700);
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+.finding-details {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(360px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--color-white);
+  color: var(--color-slate-900);
+  border: 1px solid var(--color-slate-300);
+  border-radius: 8px;
+  padding: 16px;
+}
+.finding-details::backdrop { background: rgb(15 23 42 / 45%); }
+.finding-details h3 { font-weight: 600; }
+.finding-details dt { margin-top: 8px; font-size: 12px; color: var(--color-slate-600); }
+.finding-details button {
+  margin-top: 12px;
+  min-height: 44px;
+  padding-inline: 12px;
+  border: 1px solid var(--color-slate-300);
+  border-radius: 4px;
+  cursor: pointer;
+}
