@@ -75,6 +75,18 @@
             <tbody></tbody>
         </table>
     </div>
+    % unless ($packages) {
+    <dialog class="finding-details" aria-labelledby="finding-details-title" data-finding-details>
+        <h3 id="finding-details-title"><%= l('finding_details') %></h3>
+        <dl>
+            % for my $index (0 .. $#columns) {
+            <dt><%= $columns[$index] %></dt>
+            <dd data-finding-field="<%= $index %>"></dd>
+            % }
+        </dl>
+        <form method="dialog"><button type="submit" autofocus><%= l('close_dialog') %></button></form>
+    </dialog>
+    % }
     <nav class="mt-3 flex items-center justify-end gap-3 text-sm" data-result-pager aria-label="<%= $packages ? l('package_pages') : l('match_pages') %>" hidden>
         <button class="cursor-pointer rounded border border-slate-300 px-3 py-2 disabled:opacity-40" type="button" data-page-step="-1"><%= l('previous') %></button>
         <span data-page-range></span>
