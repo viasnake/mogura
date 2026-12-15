@@ -329,6 +329,10 @@ $t->post_ok('/scans' => form => \%host_form)->status_is(409);
 $host_form{target} = "fixture:$host_token";
 $inventory->{updated_at} = time - 60;
 save_inventory($store, $inventory);
+$t->get_ok('/inventory')
+    ->status_is(200)
+    ->element_exists('[aria-label="/dev/example"] input[data-target-kind="clone"][disabled]')
+    ->text_is('[aria-label="/dev/example"] > div > span:last-child', '選択不可');
 $t->post_ok('/scans' => form => \%host_form)->status_is(409);
 $inventory->{updated_at} = time;
 $inventory->{blocked} = ['/run/mogura/mounts/fixture'];
