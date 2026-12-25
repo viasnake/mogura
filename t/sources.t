@@ -1,0 +1,266 @@
+use strict;
+use warnings;
+use Test::More;
+use Test::Mojo;
+use Digest::SHA ();
+use File::Temp qw(tempdir);
+use Mojo::File qw(path);
+use Mojo::JSON qw(encode_json);
+use lib 'lib';
+use Mogura::Scanner::Disk;
+use Mogura::Scanner::Scan;
+use Mogura::Scanner::LVM qw(logical_volumes);
+use Mogura::Server;
+use Mogura::Protocol qw(random_id);
+
+my $temp = path(tempdir(CLEANUP => 1));
+my $root = $temp->child('copy')->make_path;
+my $source = {type => 'directory', name => 'backup', path => "$root"};
+my $cfg = Mogura::Scanner::Config->new(sources => [$source]);
+my $disk = Mogura::Scanner::Disk->new(config => $cfg);
+
+subtest 'Allow only configured directories and recheck their identity' => sub {
+    for my $entry (
+        {path => '/'},
+        {path => '/tmp/../etc'},
+        {name => 'a:b'},
+        {type => 'disk'},
+        {extra => 1}
+        )
+    {
+        eval { Mogura::Scanner::Config::_validate({sources => [{%$source, %$entry}]}, 'config') };
+        like($@, qr/sources/, 'Reject malformed directory');
+    }
+    eval { Mogura::Scanner::Config::_validate({sources => [$source, $source]}, 'config') };
+    like($@, qr/duplicate/, 'Reject duplicate source');
+    no warnings 'redefine';
+    local *Mogura::Scanner::Disk::_read_block_devices = sub { die 'no disks' };
+    ok(!$disk->inventory->{directories}[0]{selectable}, 'Reject untrusted directory ancestry');
+    local *Mogura::Scanner::Disk::trusted_path = sub { };
+    my $inv = $disk->inventory;
+    my $token = $inv->{directories}[0]{token};
+    my $selected = $disk->resolve($token);
+    is($selected->{root}, "$root", 'Use the locally configured path');
+    ok(eval { $disk->verify_directory($selected); 1 }, 'Recheck the open directory');
+    rename $root, $temp->child('old') or die $!;
+    $root->make_path;
+    eval { $disk->resolve($token) };
+    like($@, qr/missing, replaced/, 'Reject stale directory token');
+    eval { $disk->verify_directory($selected) };
+    like($@, qr/changed/, 'Detect replacement during a scan');
+
+    my $store = Mogura::Server::Store->new(state => "$temp/state");
+    my $t = Test::Mojo->new(Mogura::Server->new(store => $store));
+    $store->register('fixture', 'a' x 64);
+    my $auth = {Authorization => 'Bearer ' . ('a' x 64)};
+    $inv->{capabilities} = {directory => 1, split => 1, btrfs => 1, lvm => 1};
+    $t->post_ok('/api/inventory' => $auth => json => $inv)->status_is(200);
+    $t->get_ok('/inventory')
+        ->status_is(200)
+        ->content_like(qr/Btrfs.*LVM/)
+        ->element_exists(
+        "input[data-target-kind=directory][value=\"fixture:$token\"]:not([disabled])");
+    my $id = random_id();
+    is($store->submit($id, 'fixture', $token, [], ''),
+        202, 'Directory works despite discovery errors');
+    $t->get_ok("/scans/$id")
+        ->status_is(200)
+        ->content_like(qr/backup/)
+        ->element_exists_not('[data-removal]');
+    my $run = random_id();
+    my $route = "/api/jobs/$id/$run";
+    $t->post_ok("$route/claim" => $auth => json => {})->status_is(200);
+    my %data = (
+        syft => '{"source":{},"artifacts":[],"descriptor":{"name":"syft"}}',
+        cdx => '{"bomFormat":"CycloneDX","specVersion":"1.6"}',
+        grype => '{"matches":[],"descriptor":{"name":"grype"}}'
+    );
+
+    for my $kind (sort keys %data) {
+        $t->put_ok(
+            "$route/files/$kind" => {
+                %$auth,
+                'Content-Type' => 'application/octet-stream',
+                'X-Content-SHA256' => Digest::SHA::sha256_hex($data{$kind})
+            } => $data{$kind}
+        )->status_is(200);
+    }
+    my $done =
+        {sequence => 1, status => 'completed', phase => 'finished', cleanup_status => 'not_needed'};
+    $t->post_ok("$route/complete" => $auth => json => $done)->status_is(200);
+    is($store->get($id)->{status}, 'completed', 'Directory completion does not require an unmount');
+    for my $bad ({directories => [{}]}, {capabilities => []}) {
+        $t->post_ok('/api/inventory' => $auth => json => {%$inv, %$bad})->status_is(400);
+    }
+    $inv->{blocked} = ['/mount'];
+    $t->post_ok('/api/inventory' => $auth => json => $inv)->status_is(200);
+    ok(!$store->selectable('fixture', $token), 'Cleanup blocks directory jobs too');
+};
+
+{
+
+    package FixtureCommand;
+    use Mojo::Base -base;
+    has [qw(super list report)];
+
+    sub run {
+        my ($self, $args) = @_;
+        return $self->super if $args->[1] eq 'inspect-internal';
+        return $self->list if $args->[1] eq 'subvolume';
+        return $self->report
+            if $args->[0] eq '/usr/sbin/pvs'
+            && $args->[1] eq '--readonly'
+            && $args->[2] eq '--devices'
+            && $args->[3] eq '/dev/pv';
+        return "TYPE=ext4\nUUID=fs\n" if $args->[0] eq '/usr/sbin/blkid';
+        return "1\n" if $args->[1] eq '--getro';
+        die "Unexpected command: @$args";
+    }
+
+    package FixtureLayout;
+    use Mojo::Base 'Mogura::Scanner::Disk';
+    has events => sub { [] };
+    has entries => sub { [] };
+    sub mount_table { shift->entries }
+    sub device_path { '/dev/test' }
+    sub verify_sequence { 1 }
+    sub device_number { '8:17' }
+
+    sub _mount_one {
+        my ($self, $target, $dest) = @_;
+        push @{$self->events}, 'mount ' . $dest->basename;
+        die 'mount interrupted' if $target->{interrupt};
+    }
+
+    sub _unmount_one {
+        my ($self, $target, $dest) = @_;
+        push @{$self->events}, 'unmount ' . $dest->basename;
+    }
+}
+my $cmd = FixtureCommand->new;
+my $layout = FixtureLayout->new(command => $cmd, config => $cfg);
+subtest 'Capabilities and duplicate devices control selection' => sub {
+    my $node = {
+        type => 'disk',
+        'maj:min' => '8:0',
+        name => '/dev/example',
+        fstype => 'btrfs',
+        serial => 'example',
+        diskseq => '123',
+        uuid => 'fs'
+    };
+    my %nodes = ('8:0' => $node);
+    my $reader = Mogura::Scanner::Disk->new(capabilities => {});
+    my $available =
+        sub { $reader->classify(\%nodes, {}, {}, [], 'boot')->{disks}[0]{targets}[0]{selectable} };
+    ok(!$available->(), 'Missing tools block Btrfs');
+    $reader->capabilities({btrfs => 1});
+    ok($available->(), 'Btrfs available');
+    $nodes{'8:1'} = {'maj:min' => '8:1', type => 'part', uuid => 'fs'};
+    ok(!$available->(), 'Duplicate FSID blocks Btrfs');
+};
+
+subtest 'Single-device Btrfs roots and mount verification' => sub {
+    my $t = {uuid => 'fs', fstype => 'btrfs', 'maj:min' => '8:17', identity => {}};
+    $cmd->super("fsid fs\nnum_devices 2\n");
+    eval { $layout->mount($t, $root) };
+    like($@, qr/one matching/, 'Reject multi-device Btrfs before mounting');
+    $cmd->super("fsid fs\nnum_devices 1\n");
+    $cmd->list("ID 256 gen 4 top level 5 path root\nID 257 gen 4 top level 5 path data\n");
+    $root->child('root/etc')->make_path;
+    $root->child('data')->make_path;
+    $layout->mount($t, $root);
+    is($t->{subvolid}, 256, 'Select the unique OS root by ID');
+    my $child = $layout->_child_source($t, ['UUID=fs', 'btrfs', 'subvol=/data,rw']);
+    is($child->{subvolid}, 257, 'Use an enumerated sibling subvolume');
+    ok(!$layout->_child_source($t, ['UUID=fs', 'btrfs', 'subvol=../host']),
+        'No arbitrary subvolume paths');
+    my $mount = {
+        target => "$root",
+        number => '0:58',
+        source => '/dev/test',
+        fstype => 'btrfs',
+        options => 'ro,nodev,nosuid,noexec,rescue=nologreplay,subvolid=256'
+    };
+    $layout->entries([$mount]);
+    ok(eval { $layout->verify_mount($t, $root); 1 }, 'Btrfs uses anonymous mount numbers');
+    $mount->{options} =~ s/256/257/;
+    eval { $layout->verify_mount($t, $root) };
+    like($@, qr/source verification/, 'Reject a different subvolume');
+    $root->child('data/etc')->make_path;
+    eval { $layout->mount($t, $root) };
+    like($@, qr/unique Btrfs/, 'Reject ambiguous roots');
+    $layout->entries([]);
+};
+
+subtest 'Scope and reverse cleanup for split volumes' => sub {
+    my $scan = Mogura::Scanner::Scan->new(config => $cfg, disk => $layout);
+    $root->child($_)->make_path for qw(etc usr var);
+    $root->child('etc/fstab')
+        ->spurt(
+        "UUID=u /usr ext4 rw,exec 0 0\nPARTUUID=v /var xfs defaults 0 0\nserver:/home /home nfs defaults 0 0\n"
+        );
+    my $usr = {fstype => 'ext4', uuid => 'u', token => 'u'};
+    my $var = {fstype => 'xfs', partuuid => 'v', token => 'v'};
+    my $target = {peers => [$usr, $var]};
+    $layout->events([]);
+    $scan->_mount_children($target, $root);
+    my $warnings = join ' ', @{$scan->inspect_root($root, [], $target->{mounted_children})};
+    unlike($warnings, qr{filesystem: /(?:usr|var)}, 'No warning for inspected volumes');
+    like($warnings, qr{filesystem: /home}, 'Uninspected network mount stays visible');
+    $layout->unmount($target, $root);
+    is_deeply(
+        $layout->events,
+        ['mount usr', 'mount var', 'unmount var', 'unmount usr', 'unmount copy'],
+        'Unmount children before their parent'
+    );
+    $layout->events([]);
+    local $var->{interrupt} = 1;
+    delete $target->{mounted_children};
+    eval { $scan->_mount_children($target, $root) };
+    like($@, qr/interrupted/, 'Stop on a child mount failure');
+    $layout->unmount($target, $root);
+    is($layout->events->[2], 'unmount var', 'Clean up even the interrupted mount');
+    local $target->{uuid} = 'u';
+    eval { $scan->_mount_children($target, $root) };
+    like($@, qr/Ambiguous/, 'Reject duplicate identifiers');
+};
+
+subtest 'LVM ranges and selection' => sub {
+    my $pv = {name => '/dev/pv', uuid => 'pv', size => 16777216};
+    my $row = {
+        pv_uuid => 'pv',
+        pv_count => 1,
+        vg_name => 'my-vg',
+        vg_uuid => 'vg',
+        lv_uuid => 'lv',
+        lv_name => 'root',
+        lv_attr => '-wi-XX----',
+        segtype => 'linear',
+        seg_count => 1,
+        pe_start => 1048576,
+        vg_extent_size => 4194304,
+        pvseg_start => 1,
+        pvseg_size => 2,
+        lv_size => 8388608
+    };
+    my $report = sub { $cmd->report(encode_json({report => [{pvseg => [{%$row, @_}]}]})) };
+    $report->();
+    my ($volume) = logical_volumes($cmd, $pv);
+    is($volume->{offset}, 5242880, 'Include the PV data offset');
+    is($volume->{name}, 'my-vg/root', 'Name the LV');
+    for my $change (
+        [pv_count => 2],
+        [segtype => 'thin'],
+        [pvseg_start => 9],
+        [seg_count => 2],
+        [pv_uuid => 'other'],
+        [lv_size => 1]
+        )
+    {
+        $report->(@$change);
+        eval { logical_volumes($cmd, $pv) };
+        ok($@, "Reject invalid $change->[0]");
+    }
+};
+done_testing;

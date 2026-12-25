@@ -125,11 +125,12 @@ sub selectable {
     my $inv = from_json($json);
     return if @{$inv->{blocked} // []};
     my @matches = grep { $_ && $_->{selectable} && ($_->{token} // '') eq $token }
-        ($inv->{host}, map { @{$_->{targets}} } @{$inv->{disks}});
+        ($inv->{host}, @{$inv->{directories} // []}, map { @{$_->{targets}} } @{$inv->{disks}});
     return unless @matches == 1;
 
-    # Only the live root can be scanned without a complete block-device map.
+    # Roots that do not require attaching a device survive discovery errors.
     if (@{$inv->{errors} // []}) {
+        return $matches[0] if grep { $_ == $matches[0] } @{$inv->{directories} // []};
         my $host = $inv->{host} or return;
         return unless $matches[0] == $host && ($host->{identity}{kind} // '') eq 'host';
     }
@@ -169,7 +170,7 @@ sub can_disconnect {
     $jobs->execute($scan->{scanner_id}, $scan->{id});
     while (my $row = $jobs->fetchrow_arrayref) {
         my $target = defined($row->[0]) ? from_json($row->[0]) : undef;
-        next if ref($target) eq 'HASH' && ($target->{kind} // '') eq 'host';
+        next if ref($target) eq 'HASH' && ($target->{kind} // '') =~ /\A(?:host|directory)\z/;
         my $other = _attachment($target) // return;
         return if $attachment eq $other;
     }
@@ -473,9 +474,9 @@ sub update_run {
                     /\A(?:completed|partial|failed|interrupted|cancelled)\z/;
                 return if $record->{status} eq 'cancelled' && $old->{status} ne 'cancelling';
                 if ($record->{status} eq 'completed') {
-                    return
-                        unless $cleanup eq
-                        (($old->{target}{kind} // '') eq 'host' ? 'not_needed' : 'unmounted');
+                    my $kind = $old->{target}{kind} // '';
+                    my $local = $kind eq 'host' || $kind eq 'directory';
+                    return unless $cleanup eq ($local ? 'not_needed' : 'unmounted');
                     return if grep { !$self->artifact($id, $_) } qw(syft cdx grype);
                 }
             }

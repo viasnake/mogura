@@ -6,13 +6,20 @@ Run both components on x86_64 or aarch64 Linux with 64-bit Perl 5.26 or later. P
 
 | Scanner target | Requirements and scope |
 | --- | --- |
-| Running host | Reads the mounted `/` even when it uses LVM, Btrfs or an overlay. Other mounts are excluded. A stale inventory or pending mount cleanup blocks all jobs. |
+| Running host | Reads the mounted `/` even when it uses LVM, Btrfs or an overlay. Includes local /usr and /var mounts on supported filesystems. Other mounts are excluded. A stale inventory or pending mount cleanup blocks all jobs. |
+| Directory | Reads a named directory configured on the scanner, including its contents and nested mounts. Mogura leaves the mounts in place. |
 | Attached disk | Use an independent copy. Select one root on a whole disk or a GPT or DOS/MBR partition. The kernel must expose `diskseq` and `BLKGETDISKSEQ` (Linux 5.15 or a distribution backport). The disk needs a serial or WWN. |
 | ext2, ext3, ext4 | Uses the ext4 driver with journal replay disabled. |
 | XFS | Suppresses log recovery and allows duplicate filesystem UUIDs. |
 | SquashFS, EROFS | Requires the corresponding read-only filesystem driver. |
+| Btrfs | Requires btrfs-progs and kernel support. One device, with one OS root containing an etc directory at the top level or in a direct child subvolume such as root or @. Log replay is disabled. |
+| LVM2 | Requires lvm2 with pvs --devices, blkid and /dev/loop-control. One inactive PV per VG, with one contiguous linear segment per LV. Supports the filesystems above except Btrfs inside an LV. |
 
-Each mount requires `ro,nodev,nosuid,noexec` and read-only block devices. A disk may also contain an EFI system partition, a GPT BIOS boot partition or inactive swap. Unknown layouts or unresolved scanner storage prevent attached-disk scans. Mogura does not assemble LVM or RAID, unlock LUKS, or mount attached Btrfs, ZFS or NTFS volumes. The scanner never follows the guest's fstab to mount additional volumes.
+Each scanner reports available features in the inventory. Restart it after adding optional tools. Disable LVM autoactivation for attached copies. Mogura reads PV metadata without activating the VG and uses read-only, auto-clearing loop devices for the selected ranges. Duplicate PV or Btrfs identifiers block scanning. Thin, striped, snapshot and multi-PV layouts are unsupported.
+
+For attached disks, Mogura can include separate `/usr` and `/var` volumes. It matches those two entries in the guest's `/etc/fstab` against verified targets on the **same disk** by UUID, PARTUUID or LVM path (`/dev/VG/LV` or `/dev/mapper/…`). A Btrfs root may reference a sibling by UUID and `subvol=name`. Only simple top-level subvolume names are supported. The scanner chooses the driver and mount flags itself. It skips unresolved entries with a scope warning and rejects ambiguous matches or unsafe mountpoints. Check the warnings for missing package databases. Unmount children before the root during manual recovery.
+
+Each mount requires `ro,nodev,nosuid,noexec` and read-only block devices. A disk may also contain an EFI system partition, a GPT BIOS boot partition or inactive swap. Unknown layouts or unresolved scanner storage prevent attached-disk scans. Mogura does not assemble RAID, unlock LUKS or mount attached ZFS or NTFS volumes. Only attach trusted disk copies. The scanner uses the local kernel's filesystem drivers.
 
 For a live scan, select the system volume explicitly when disk discovery fails. For an attached disk, inspect the scanner's inventory first. Check the serial, filesystem, active holders and mounts. The OS inside a disk copy needs no Perl installation. Package detection depends on the files visible to Syft. Vulnerability coverage depends on the distribution and version supported by Grype.
 
@@ -85,9 +92,23 @@ CLI options override YAML, which overrides the defaults. You can also start the 
 | `spool_limit` | 8589934592 | Spool budget in bytes, from 1048576 to 9999999999999 |
 | `command_timeout` | 3600 | Seconds per command, including separate Grype database update and matching commands |
 | `upload_timeout` | 300 | Seconds for the whole HTTP request for one file |
+| `sources` | `[]` | Named directories allowed for scanning |
 | `exclude_paths` | `[]` | Additional literal paths relative to the scanned root |
 
 Keep state and runtime private and root-owned. Preserve the state directory, scanner identity and server address across restarts. Uploads also have a 10-second connect timeout and a 30-second inactivity timeout. Control requests have a 15-second total timeout.
+
+### Directory sources
+
+Add entries to the scanner YAML and restart the scanner.
+
+```yaml
+sources:
+  - type: directory
+    name: backup-server01
+    path: /mnt/backup/server01
+```
+
+Use a unique name and an absolute path without symlinks, dot components or a trailing slash. Root must own the directory and its ancestors and deny group and other writes. Keep scanner state, runtime files and credentials outside the tree. Use a stable, read-only snapshot for consistent results. Check that any expected external mounts are present before submitting a scan. The scanner checks the directory identity before and after cataloging. The web interface can select configured sources but cannot supply a path.
 
 ## Syft and Grype
 
@@ -133,4 +154,4 @@ When the UI reports cleanup is required, inspect the scanner's mount namespace w
 
 ## Scan coverage
 
-Mogura inspects the selected root filesystem. Standard exclusions are `/var/log`, `/var/crash` and `/var/lib/systemd/coredump`. A path such as `/srv/backups` excludes that directory and its contents on each host or attached root. Use literal absolute paths within the target. Software in an excluded directory will be missing from both the SBOM and vulnerability results. If the path or an ancestor is a symlink, the scanner skips the exclusion and records a warning. The scan metadata lists the patterns passed to Syft. Live scans also exclude other mounts, virtual filesystems and the scanner's state and runtime directories. Read warnings about uninspected paths even when a scan completes. Reading the live host does not create a point-in-time snapshot.
+Mogura inspects the selected root filesystem. Standard exclusions are `/var/log`, `/var/crash` and `/var/lib/systemd/coredump`. A path such as `/srv/backups` excludes that directory and its contents on each host or attached root. Use literal absolute paths within the target. Software in an excluded directory will be missing from both the SBOM and vulnerability results. If the path or an ancestor is a symlink, the scanner skips the exclusion and records a warning. The scan metadata lists the patterns passed to Syft. Live scans also exclude mounts other than local /usr and /var on supported filesystems, virtual filesystems and the scanner's state and runtime directories. Read warnings about uninspected paths even when a scan completes. Reading the live host does not create a point-in-time snapshot.

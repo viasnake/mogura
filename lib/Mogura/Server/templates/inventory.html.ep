@@ -47,9 +47,24 @@
 </aside>
 % }
 
-    <h3 class="mb-3 font-semibold"><%= l('select_disk') %></h3>
+% my $caps = $inventory->{capabilities} // {};
+% my @features = grep { $caps->{$_} } qw(directory btrfs lvm split);
+% if (@features) {
+% my %labels = (directory => l('directory'), btrfs => 'Btrfs', lvm => 'LVM', split => l('split_volumes'));
+    <p class="mb-3 text-xs text-slate-600"><%= l('features') %>: <%= join(' · ', @labels{@features}) %></p>
+% }
+    <h3 class="mb-3 font-semibold"><%= l(@{$inventory->{directories} // []} ? 'scan_target' : 'select_disk') %></h3>
 
         <div class="space-y-4" data-disk-list>
+        % for my $source (@{$inventory->{directories} // []}) {
+        <label class="flex items-start gap-3 rounded-md border border-slate-200 px-4 py-3 has-checked:bg-blue-50 has-disabled:text-slate-500">
+            <input class="mt-1.5 size-4 shrink-0 accent-blue-700" type="radio" name="target" data-target-kind="directory"
+                   value="<%= $inventory->{scanner_id} %>:<%= $source->{token} // '' %>" required <%= $host_unavailable || !$source->{selectable} ? 'disabled' : '' %>>
+            <span class="wrap-anywhere"><strong><%= $source->{name} %></strong> · <%= l('directory') %>
+                <small class="block text-xs text-slate-500"><%= $source->{selectable} ? $source->{identity}{partition}{name} : l('unselectable') %></small>
+            </span>
+        </label>
+        % }
         % for my $disk (@disks) {
         % my $is_system = $disk->{system_root} && $has_host;
         % my $checked = $single && $is_system && !$host_selected && !$unavailable;

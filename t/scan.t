@@ -88,6 +88,21 @@ use Mogura::Scanner::Scan;
     sub verify_mount { die 'Live root is not a guest mount' }
     sub unmount { die 'Live root must never be unmounted' }
 
+    package DirectoryScanDisk;
+    use Mojo::Base 'HostScanDisk';
+    has 'root';
+
+    sub resolve {
+        my $self = shift;
+        return {
+            kind => 'directory',
+            token => 'a' x 64,
+            root => $self->root,
+            identity => {kind => 'directory'}
+        };
+    }
+    sub verify_directory { push @{shift->events}, 'verify' }
+
     package ScanTools;
     use Mojo::Base -base;
 
@@ -193,6 +208,10 @@ sub scan_case {
     my $events = [];
     my $disk_class = ($kind // '') eq 'host' ? 'HostScanDisk' : 'ScanDisk';
     my $disk = $disk_class->new(failure => $failure, events => $events);
+    if (($kind // '') eq 'directory') {
+        $disk = DirectoryScanDisk->new(root => "$directory/source", events => $events);
+        path($disk->root)->make_path;
+    }
     my $tools = ScanTools->new(failure => $failure, events => $events);
     my $scanner = Mogura::Scanner::Scan->new(
         config => $config,
@@ -352,6 +371,14 @@ for my $scope ('separate-filesystems', 'missing-scope') {
     );
     ok($scan->{grype_db}{status}{built}, 'Actual DB metadata is retained');
 }
+
+subtest 'Directory scans do not change mount state' => sub {
+    my ($scan, undef, $events, $dir, $tools) = scan_case('', 'directory');
+    is($scan->{status}, 'completed', 'Scan succeeds');
+    is($scan->{cleanup_status}, 'not_needed', 'No disk removal');
+    is($tools->arguments->[2], "dir:$dir/source", 'Syft sees the configured directory');
+    is_deeply($events, [qw(verify syft verify grype)], 'Verify before and after Syft');
+};
 
 # Both scan types persist exactly the patterns actually sent to Syft.
 for my $kind ('clone', 'host') {

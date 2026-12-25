@@ -17,6 +17,7 @@ lib/Mogura/Scanner/Client.pm
 lib/Mogura/Scanner/Command.pm
 lib/Mogura/Scanner/Config.pm
 lib/Mogura/Scanner/Disk.pm
+lib/Mogura/Scanner/LVM.pm
 lib/Mogura/Scanner/Scan.pm
 lib/Mogura/Scanner/Spool.pm
 lib/Mogura/Scanner/scanner.example.yaml
@@ -57,5 +58,6 @@ t/results-cache.mjs
 t/results.t
 t/scan.t
 t/scanner-lock.t
+t/sources.t
 t/tags.t
 t/web.t

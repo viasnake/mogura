@@ -77,11 +77,35 @@ sub guest_path {
     return path($root, @components);
 }
 
+sub _fstab {
+    my ($self, $root) = @_;
+    return eval {
+        my $fstab = $self->guest_path($root, 'etc/fstab');
+        die 'missing, inaccessible, or too large' unless -f $fstab && -s $fstab < 1048576;
+        $fstab->slurp;
+    };
+}
+
+sub _mount_children {
+    my ($self, $target, $root) = @_;
+    my %entries;
+    for my $line (split /\n/, $self->_fstab($root) // '') {
+        $line =~ s/#.*//;
+        my ($spec, $dest, $type, $options) = split ' ', $line;
+        next unless defined $options && $dest =~ m{\A/(usr|var)\z};
+        my $name = $1;
+        next if grep { $_ eq $dest } @{$self->config->exclude_paths};
+        push @{$entries{$name}}, [$spec, $type, $options];
+    }
+    $self->disk->mount_children($target, $root, \%entries);
+}
+
 sub inspect_root {
-    my ($self, $root, $excluded) = @_;
+    my ($self, $root, $excluded, $children) = @_;
+    my %included = map { ('' . $_->[1]) => 1 } @{$children // []};
 
     my @warnings = (
-        'Only the selected root filesystem was inspected; separate /boot and EFI areas are excluded.',
+        'Separate /boot and EFI areas are excluded.',
         'Detected files do not establish running software, completeness, or freedom from vulnerabilities.',
     );
     for my $directory (qw(etc usr var)) {
@@ -90,13 +114,7 @@ sub inspect_root {
             unless $available;
     }
 
-    # fstab is evidence about scan scope, never a source of mount commands.
-    # Missing scope evidence must not discard software visible on this root.
-    my $contents = eval {
-        my $fstab = $self->guest_path($root, 'etc/fstab');
-        die 'missing, inaccessible, or too large' unless -f $fstab && -s $fstab < 1048576;
-        $fstab->slurp;
-    };
+    my $contents = $self->_fstab($root);
     unless (defined $contents) {
         push @warnings,
             'Cannot inspect /etc/fstab: missing, unreadable, or too large; separate filesystems may be uninspected.';
@@ -119,6 +137,7 @@ sub inspect_root {
         $mountpoint =~ s/\\([0-7]{3})/chr(oct($1))/ge;
         next if $mountpoint eq '/' || $mountpoint eq '/boot' || $mountpoint eq '/boot/efi';
         next if $filesystem eq 'swap';
+        next if $included{"$root$mountpoint"};
 
         # Resolve components so /var/log/../lib still produces a scope warning.
         my $resolved = eval { '' . $self->guest_path($root, $mountpoint) };
@@ -130,8 +149,7 @@ sub inspect_root {
             proc | sysfs | devtmpfs | devpts | tmpfs | cgroup2? | debugfs |
             securityfs | pstore | mqueue | hugetlbfs
         )\z/x;
-        push @warnings,
-            "Uninspected separate filesystem: $mountpoint ($filesystem); fstab is never mounted; scanning only files available on the selected root.";
+        push @warnings, "Uninspected separate filesystem: $mountpoint ($filesystem).";
     }
     return \@warnings;
 }
@@ -220,7 +238,7 @@ sub run {
     my $scan_root = $mountpoint;
     my ($target, $error, $failed_phase);
     local $self->{stop_requested} = 0;
-    my ($host_scan, $disk_lock);
+    my ($host_scan, $directory, $disk_lock);
 
     local $SIG{TERM} = local $SIG{INT} = local $SIG{HUP} = sub {
         $self->{stop_requested} = 1;
@@ -233,9 +251,10 @@ sub run {
         $self->phase($scan, 'validating');
         $target = $self->disk->resolve($request->{token});
         $host_scan = ($target->{kind} // '') eq 'host';
+        $directory = ($target->{kind} // '') eq 'directory';
         my $disk_key =
-            $host_scan
-            ? 'host'
+            $directory ? $target->{token}
+            : $host_scan ? 'host'
             : ($target->{identity}{disk}{'maj:min'} // $target->{identity}{disk}{name});
         $disk_lock = $self->_acquire_lock('disk-' . Digest::SHA::sha256_hex($disk_key));
         $scan->{target} = $target->{identity};
@@ -249,9 +268,14 @@ sub run {
             push @{$scan->{warnings}},
                 'Live filesystem: files may change during scanning; this is not a snapshot.';
         }
+        elsif ($directory) {
+            $scan_root = path($target->{root});
+        }
         else {
             $target = $self->disk->make_readonly($target);
             $self->_mount_root($scan, $target, $mountpoint);
+            $self->_mount_children($target, $mountpoint)
+                if $target->{subvolumes} || @{$target->{peers} // []};
         }
 
         my $paths = $self->exclusions($scan_root, $scan->{warnings});
@@ -261,9 +285,13 @@ sub run {
             push @{$scan->{warnings}},
                 map { "Uninspected live filesystem path (excluded): $_" } @$host_paths;
         }
+        elsif ($directory) {
+            push @{$scan->{warnings}}, 'Directory contents can change during scanning.';
+        }
         else {
             $self->phase($scan, 'inspecting');
-            push @{$scan->{warnings}}, @{$self->inspect_root($scan_root, $paths)};
+            push @{$scan->{warnings}},
+                @{$self->inspect_root($scan_root, $paths, $target->{mounted_children})};
         }
         die "Scan interrupted by stop request\n" if $self->{stop_requested};
         my %patterns = map { syft_pattern($_) => 1 } @$paths;
@@ -274,7 +302,7 @@ sub run {
         # Grype reads only the saved SBOM. Release the disk before database
         # downloads and matching, and never continue after an unmount failure.
         die 'Unmount failed; vulnerability matching was not started'
-            unless $host_scan || $self->cleanup($scan, $target, $mountpoint);
+            unless $host_scan || $directory || $self->cleanup($scan, $target, $mountpoint);
         die "Scan interrupted by stop request\n" if $self->{stop_requested};
         $self->_match_vulnerabilities($scan, $tool_config, $command_options);
         $scan->{status} = 'completed';
@@ -287,10 +315,15 @@ sub run {
 
     # Repeated stop requests must not interrupt the bounded unmount attempt.
     local $SIG{TERM} = local $SIG{INT} = local $SIG{HUP} = 'IGNORE';
-    $self->_cleanup_after_scan($scan, $target, $mountpoint) if $target && !$host_scan;
+    $self->_cleanup_after_scan($scan, $target, $mountpoint)
+        if $target && !$host_scan && !$directory;
     $self->_record_failure($scan, $error, $failed_phase, $self->{stop_requested}) if $error;
 
-    if ($scan->{status} eq 'completed' && !$host_scan && $scan->{cleanup_status} ne 'unmounted') {
+    if ($scan->{status} eq 'completed'
+        && !$host_scan
+        && !$directory
+        && $scan->{cleanup_status} ne 'unmounted')
+    {
         $scan->{status} = 'partial';
     }
     $self->_append_log_warnings($scan);
@@ -407,10 +440,12 @@ sub _generate_sboms {
     my ($self, $scan, $target, $scan_root, $tool_config, $options) = @_;
 
     $self->phase($scan, 'sbom');
-    $self->disk->verify_mount($target, $scan_root) unless ($target->{kind} // '') eq 'host';
+    my $kind = $target->{kind} // '';
+    $self->disk->verify_mount($target, $scan_root) unless $kind eq 'host' || $kind eq 'directory';
     $self->_record_tool_versions($scan, $options);
 
     my $directory = $self->store->directory($scan->{id});
+    $self->disk->verify_directory($target) if $kind eq 'directory';
     my $syft_output = $directory->child('sbom.syft.json.part');
     my $cdx_output = $directory->child('sbom.cdx.json.part');
     $self->command->run(
@@ -429,6 +464,8 @@ sub _generate_sboms {
         ],
         %$options
     );
+
+    $self->disk->verify_directory($target) if $kind eq 'directory';
 
     # Publish each valid format independently. If the other output is invalid,
     # the usable SBOM survives and the result is reported as partial.
