@@ -268,6 +268,33 @@ try {
     await page.locator('[data-clear-cache]').click();
     await page.waitForFunction(() => document.querySelector('[data-cache-status]').textContent === 'Cache cleared.');
   });
+  await test('clearing cached pages during a search restores the requested rows', async () => {
+    const isolated = await context.browser().newContext();
+    const tab = await isolated.newPage();
+    const gate = Promise.withResolvers();
+    try {
+      await tab.goto(`${origin}/ui?lang=en`);
+      await tab.waitForFunction(() => !document.querySelector('[data-clear-cache]').disabled);
+      const matches = tab.locator('[data-result-table="matches"]');
+      const search = '**/scans/a/results/matches?**query=target**';
+      await tab.route(search, async route => {
+        await gate.promise;
+        await route.continue();
+      });
+      const requested = tab.waitForRequest(search);
+      await matches.locator('[data-result-search]').fill('target');
+      await requested;
+      await tab.locator('[data-clear-cache]').click();
+      await tab.waitForFunction(() => document.querySelector('[data-cache-status]').textContent === 'Cache cleared.');
+      gate.resolve();
+      await matches.getByText('1 / 12,050 results', {exact: true}).waitFor();
+      assert.equal(await matches.locator('tbody tr:not([data-spacer]) td').nth(1).textContent(), 'target');
+      assert.equal(await matches.locator('[data-result-search]').inputValue(), 'target');
+    } finally {
+      gate.resolve();
+      await isolated.close();
+    }
+  });
   await test('worker validation errors use the page language in both locales', async () => {
     for (const locale of ['ja', 'en']) {
       const isolated = await context.browser().newContext();

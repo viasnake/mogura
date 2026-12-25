@@ -3,7 +3,9 @@ use strict;
 use warnings;
 use Exporter 'import';
 use POSIX qw(strftime);
-our @EXPORT_OK = qw(random_id valid_id now artifact_name);
+our @EXPORT_OK = qw(random_id valid_id now artifact_name INVENTORY_LIMIT);
+
+use constant INVENTORY_LIMIT => 2 * 1024 * 1024;
 
 sub random_id {
     open my $fh, '<:raw', '/dev/urandom' or die "random: $!";

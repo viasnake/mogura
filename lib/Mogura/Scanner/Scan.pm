@@ -326,7 +326,8 @@ sub run {
     {
         $scan->{status} = 'partial';
     }
-    $self->_append_log_warnings($scan);
+    eval { $self->_append_log_warnings($scan); 1 }
+        or push @{$scan->{warnings}}, "Could not read scan log: $@";
     $scan->{finished_at} = now();
     $scan->{phase} = 'finished';
     return $self->save_finished($scan);
@@ -334,16 +335,25 @@ sub run {
 
 sub save_finished {
     my ($self, $scan) = @_;
-    my $report = bounded_report($scan);
-    $self->store->log($scan->{id}, to_json($scan)) if $report != $scan;
+    my $report = bounded_report($scan, $self->store->file_limit);
+    if ($report != $scan) {
+        my $logged = eval { $self->store->log($scan->{id}, to_json($scan)); 1 };
+        push @{$report->{warnings}},
+            $logged
+            ? 'Large scan report: see the scan log for full diagnostics.'
+            : "Large scan report: could not save full diagnostics to the scan log: $@";
+    }
     return $self->store->save($report);
 }
 
 sub bounded_report {
-    my ($scan) = @_;
-    return $scan if length(encode_json($scan)) <= 196608;
+    my ($scan, $limit) = @_;
+    $limit = 196608 if !defined $limit || $limit > 196608;
 
-    # Full diagnostics are written to the downloadable log before final delivery.
+    # Leave space for the sequence increment and delivery warnings.
+    return $scan if length(encode_json($scan)) <= $limit - 256;
+
+    # Preserve the original outcome and cause even if the log is full too.
     my $report =
         {map { $_ => substr($scan->{$_} // '', 0, 512) }
             qw(id token status phase started_at finished_at failed_phase cleanup_status error syft_version grype_version sbom_sha256)
@@ -352,7 +362,6 @@ sub bounded_report {
     my @warnings = @{$scan->{warnings} // []};
     splice @warnings, 20 if @warnings > 20;
     $report->{warnings} = [map { substr($_, 0, 256) } @warnings];
-    push @{$report->{warnings}}, 'Large scan report: see the scan log for full diagnostics.';
     return $report;
 }
 
@@ -581,7 +590,8 @@ sub _record_failure {
     else {
         $scan->{status} = 'failed';
     }
-    $self->store->log($scan->{id}, $error);
+    eval { $self->store->log($scan->{id}, $error); 1 }
+        or push @{$scan->{warnings}}, "Could not append failure to scan log: $@";
 }
 
 sub _append_log_warnings {
@@ -591,14 +601,24 @@ sub _append_log_warnings {
     return unless $file;
 
     open my $handle, '<:encoding(UTF-8)', $file or die "Log warnings: $!";
-    my @warnings;
-    while (my $line = <$handle>) {
-        next unless $line =~ m{\b(?:WARN(?:ING)?|ERROR|permission denied|input/output error)\b}i;
-        chomp $line;
-        push @warnings, substr($line, 0, 1000);
-        last if @warnings >= 20;
+
+    # A tool can fill the entire log without writing a newline. Keep only
+    # the displayable prefix of an unfinished line between reads.
+    my $partial = '';
+    my $count = 0;
+    while (1) {
+        my $n = read $handle, my $chunk, 65536;
+        die "Log warnings: $!" unless defined $n;
+        my @lines = split /\n/, $partial . $chunk, -1;
+        $partial = substr(pop(@lines) // '', 0, 1000) if $n;
+        for my $line (@lines) {
+            next
+                unless $line =~ m{\b(?:WARN(?:ING)?|ERROR|permission denied|input/output error)\b}i;
+            push @{$scan->{warnings}}, substr($line, 0, 1000);
+            return if ++$count >= 20;
+        }
+        last unless $n;
     }
-    push @{$scan->{warnings}}, @warnings;
 }
 
 1;

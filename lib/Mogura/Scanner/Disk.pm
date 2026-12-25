@@ -3,6 +3,7 @@ use Mojo::Base -base;
 use Mojo::JSON qw(decode_json);
 use Mojo::File qw(path);
 use Digest::SHA qw(sha256_hex);
+use Encode qw(encode_utf8);
 use JSON::PP ();
 use POSIX ();
 use Cwd qw(abs_path);
@@ -88,12 +89,21 @@ sub inventory {
     return $inventory;
 }
 
+sub _path_bytes {
+    my ($name) = @_;
+    return utf8::is_utf8($name) ? encode_utf8($name) : $name;
+}
+
 sub directory_target {
     my ($self, $source, $boot, $hold) = @_;
-    my $root = $source->{path};
+
+    # Linux pathnames and /proc links are bytes. Keep the decoded YAML text
+    # for the identity sent to the server.
+    my $root = _path_bytes($source->{path});
     trusted_path($root, 1);
-    for my $private ($self->config->state, $self->config->runtime, $self->config->token_file) {
-        next unless defined $private;
+    for my $name ($self->config->state, $self->config->runtime, $self->config->token_file) {
+        next unless defined $name;
+        my $private = _path_bytes($name);
         die 'Directory overlaps scanner files'
             if index("$private/", "$root/") == 0 || index("$root/", "$private/") == 0;
     }
@@ -107,7 +117,8 @@ sub directory_target {
         kind => 'directory',
         boot_id => $boot,
         disk => {name => $source->{name}},
-        partition => {name => $root, device => "$dev", inode => "$ino", mount_id => $mount_id}
+        partition =>
+            {name => $source->{path}, device => "$dev", inode => "$ino", mount_id => $mount_id}
     };
     return {
         kind => 'directory',

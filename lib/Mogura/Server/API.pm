@@ -6,7 +6,7 @@ use Mojo::JSON qw(to_json);
 use Mojo::IOLoop::Subprocess;
 use Fcntl qw(:flock);
 use Scalar::Util qw(weaken);
-use Mogura::Protocol qw(valid_id artifact_name);
+use Mogura::Protocol qw(valid_id artifact_name INVENTORY_LIMIT);
 use Mogura::Server::Results;
 
 use constant ARTIFACT_LIMIT => 4 * 1024**3;
@@ -36,13 +36,22 @@ sub register {
                 body => sub {
                     my ($content) = @_;
                     my $req = $tx->req;
+                    my $headers = $req->headers;
+                    my $size = $headers->content_length // '';
+                    if ($req->method eq 'POST' && $req->url->path->to_string eq '/api/inventory') {
+                        return unless $size =~ /\A[0-9]{1,10}\z/ && $size <= INVENTORY_LIMIT;
+                        return if $headers->transfer_encoding || $headers->content_encoding;
+                        return
+                            unless _secure_connection($tx)
+                            && defined $store->authenticate($headers->authorization);
+                        $req->max_message_size(INVENTORY_LIMIT + 16384);
+                        return;
+                    }
                     return
                         unless $req->method eq 'PUT'
                         && $req->url->path->to_string =~
                         m{\A/api/jobs/([a-f0-9]{32})/([a-f0-9]{32})/files/(syft|cdx|grype|log)\z};
                     my ($id, $run) = ($1, $2);
-                    my $headers = $req->headers;
-                    my $size = $headers->content_length // '';
                     my $scanner = $store->authenticate($headers->authorization);
                     return
                         unless _secure_connection($tx)
@@ -99,6 +108,8 @@ sub register {
     $api->post('/inventory')->to(
         cb => sub {
             my ($c) = @_;
+            return $c->render(status => 413, json => {})
+                if $c->req->is_limit_exceeded || $c->req->body_size > INVENTORY_LIMIT;
             my $inv = $c->req->json;
             return $c->render(status => 400, json => {}) unless _valid_inventory($inv);
             $store->db->do('UPDATE scanners SET seen=?,inventory=? WHERE id=?',

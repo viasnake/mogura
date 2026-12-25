@@ -6,6 +6,7 @@ use Cwd qw(abs_path);
 use Encode qw(decode FB_CROAK);
 use Exporter 'import';
 use Fcntl qw(O_RDONLY O_NOFOLLOW O_NONBLOCK);
+use File::Spec::Functions qw(canonpath);
 use Mojo::File qw(path);
 use Mojo::URL;
 use YAML::PP;
@@ -95,6 +96,7 @@ sub _validate {
         elsif ($key =~ /\A(?:token_file|state|runtime|syft|grype)\z/) {
             die "$error requires an absolute path without dot components\n"
                 unless _absolute($value);
+            $settings->{$key} = canonpath($value) if $key eq 'runtime';
         }
         elsif ($key eq 'sources') {
             die "$error requires a list of directories\n" unless ref $value eq 'ARRAY';
@@ -180,7 +182,12 @@ sub trusted_path {
 
 sub mounts {
     my ($self) = @_;
-    return $self->runtime . '/mounts';
+    return path($self->runtime, 'mounts')->to_string;
+}
+
+sub matches_runtime {
+    my ($self, $saved) = @_;
+    return _absolute($saved) && canonpath($saved) eq canonpath($self->runtime);
 }
 
 1;

@@ -5,8 +5,8 @@ use Fcntl qw(:flock F_SETFD);
 use POSIX qw(WNOHANG);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC sleep);
 use Mojo::File qw(path);
-use Mojo::JSON qw(decode_json);
-use Mogura::Protocol qw(random_id valid_id now);
+use Mojo::JSON qw(decode_json encode_json);
+use Mogura::Protocol qw(random_id valid_id now artifact_name INVENTORY_LIMIT);
 use Mogura::Scanner::Config qw(trusted_path);
 use Mogura::Scanner::Spool;
 use Mogura::Scanner::Disk;
@@ -14,7 +14,7 @@ use Mogura::Scanner::Scan;
 use Mogura::Scanner::Client;
 
 # Three artifacts, the log and scan metadata share each slot's reservation.
-use constant FILES_PER_SLOT => 5;
+my @slot_files = ('scan.json', map { artifact_name($_) } qw(syft cdx grype log));
 use constant MIN_FILE_LIMIT => 65536;
 
 has config => sub { Mogura::Scanner::Config->new };
@@ -122,9 +122,16 @@ sub _transfer {
     for my $kind (qw(syft cdx grype log)) {
         my $file = $self->spool->artifact($intent->{id}, $kind) or next;
         next if $sent->{$kind};
-        $self->client->request('PUT', "$route/files/$kind", undef, $file);
+        my $receipt = $self->client->request('PUT', "$route/files/$kind", undef, $file);
+        $sent->{log_sanitized} = 1 if $kind eq 'log' && $receipt->{log_sanitized};
         $sent->{$kind} = 1;
         $self->spool->write_record($record, $sent);
+    }
+    if ($sent->{log_sanitized}) {
+        $scan = {
+            %$scan,
+            warnings => [@{$scan->{warnings} // []}, 'NUL bytes were replaced in the scan log.']
+        };
     }
     $self->client->request('POST', "$route/complete", $scan);
     if ($scan->{cleanup_status} eq 'needs_cleanup') {
@@ -180,24 +187,39 @@ sub _fork_job {
 sub _capacity {
     my ($self) = @_;
     my $root = path($self->config->state, 'spool');
+    my %remaining;
+    for my $id (keys %{$self->active}) {
+        my $child = $self->active->{$id};
+        next unless $child->{slot};
+        $remaining{"$root/$id/$_"} = $child->{limit} // 0 for @slot_files;
+    }
     my $used = 0;
-    $used += (-s $_ // 0) for $root->list_tree->each;
+    for my $file ($root->list_tree->each) {
+        my $size = -s $file // 0;
+        $used += $size;
+
+        # df and the spool total already include written bytes. Only reserve
+        # the unused portion of each active output, including work in progress.
+        my $key = "$file" =~ s/\.json\.part\z/.json/r;
+        next unless exists $remaining{$key};
+        $remaining{$key} = $size < $remaining{$key} ? $remaining{$key} - $size : 0;
+    }
     my $available =
         $self->scan->command->run(['/usr/bin/df', '-B1', '--output=avail', '--', "$root"]);
     return 0 unless $available =~ /\n\s*(\d+)\s*\z/;
     my $free = $1 - 16 * 1024**2;
     my $reserved = 0;
-    $reserved += ($_->{limit} // 0) * FILES_PER_SLOT for values %{$self->active};
+    $reserved += $_ for values %remaining;
     my $budget = $self->config->spool_limit - $used - $reserved;
     $free -= $reserved;
     $budget = $free if $free < $budget;
 
     # jobs is a ceiling. A smaller budget can still support fewer scans.
     my $slots = $self->config->jobs - grep { $_->{slot} } values %{$self->active};
-    my $affordable = int($budget / (FILES_PER_SLOT * MIN_FILE_LIMIT));
+    my $affordable = int($budget / (@slot_files * MIN_FILE_LIMIT));
     $slots = $affordable if $slots > $affordable;
     return 0 if $slots < 1;
-    my $limit = int($budget / ($slots * FILES_PER_SLOT));
+    my $limit = int($budget / ($slots * @slot_files));
     return $limit > 4 * 1024**3 ? 4 * 1024**3 : $limit;
 }
 
@@ -278,7 +300,7 @@ sub _reconcile_spool {
         die 'Invalid local execution record'
             unless $intent->{id} eq $id && valid_id($intent->{run});
         die 'Restore the runtime directory recorded for the outstanding scan'
-            unless $intent->{runtime} eq $self->config->runtime;
+            unless $self->config->matches_runtime($intent->{runtime});
         unless ($intent->{started}) {
             $pending{$id} = $intent;
             next;
@@ -322,9 +344,24 @@ sub _reconcile_spool {
 
 sub _send_inventory {
     my ($self, $pending, $blocked) = @_;
+
+    # Even a lost acknowledgement may leave the server holding a block.
+    # Publish a fresh inventory before the next claim after cleanup.
+    delete $self->{inventory_due} if @$blocked;
     my $inventory =
         eval { $self->disk->inventory } // {disks => [], errors => ["Disk discovery failed: $@"]};
     $inventory->{blocked} = $blocked;
+    my $error;
+    if (length(encode_json($inventory)) > INVENTORY_LIMIT) {
+
+        # Withdraw the whole snapshot but continue receiving cancellations.
+        $error =
+            'Inventory exceeds '
+            . INVENTORY_LIMIT
+            . ' bytes. Reduce the number of sources or attached disks.';
+        $inventory = {disks => [], errors => [$error]};
+        delete $self->{inventory_due};
+    }
     my $reply = $self->client->request('POST', '/inventory', $inventory);
     for my $request (@{$reply->{cancel} // []}) {
         my $id = $request->{id};
@@ -341,7 +378,8 @@ sub _send_inventory {
         # This direct child cannot have its PID reused before we reap it.
         $child->{stop_sent} = kill 'TERM', $child->{pid};
     }
-    $self->{inventory_due} = _clock() + $self->config->inventory_interval;
+    die "$error\n" if $error;
+    $self->{inventory_due} = _clock() + $self->config->inventory_interval unless @$blocked;
 }
 
 sub _claim_and_start {
@@ -392,7 +430,8 @@ sub run {
         next unless -e $file;
         my $intent = decode_json($file->slurp);
         die 'Invalid spool execution or runtime'
-            unless $intent->{id} eq $dir->basename && $intent->{runtime} eq $self->config->runtime;
+            unless $intent->{id} eq $dir->basename
+            && $self->config->matches_runtime($intent->{runtime});
         $self->_recover($intent, $mounts) if $intent->{started};
     }
     my $delay = 1;

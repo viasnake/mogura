@@ -1,5 +1,7 @@
 use strict;
 use warnings;
+use utf8;
+use Encode qw(encode_utf8);
 use Test::More;
 use Test::Mojo;
 use Digest::SHA ();
@@ -7,17 +9,85 @@ use File::Temp qw(tempdir);
 use Mojo::File qw(path);
 use Mojo::JSON qw(encode_json);
 use lib 'lib';
+use Mogura::Scanner;
 use Mogura::Scanner::Disk;
 use Mogura::Scanner::Scan;
 use Mogura::Scanner::LVM qw(logical_volumes);
 use Mogura::Server;
-use Mogura::Protocol qw(random_id);
+use Mogura::Protocol qw(random_id INVENTORY_LIMIT);
 
 my $temp = path(tempdir(CLEANUP => 1));
 my $root = $temp->child('copy')->make_path;
 my $source = {type => 'directory', name => 'backup', path => "$root"};
 my $cfg = Mogura::Scanner::Config->new(sources => [$source]);
 my $disk = Mogura::Scanner::Disk->new(config => $cfg);
+
+subtest 'UTF-8 directory identities survive a recheck but not replacement' => sub {
+    no warnings 'redefine';
+    local *Mogura::Scanner::Disk::trusted_path = sub { };
+    local *Mogura::Scanner::Disk::_read_block_devices = sub { die 'no disks' };
+    for my $name ('復元', 'café') {
+        my $path = "$temp/$name";
+        my $bytes = encode_utf8($path);
+        mkdir $bytes or die $!;
+        local $source->{path} = $path;
+        my $entry = $disk->inventory->{directories}[0];
+        is($entry->{identity}{partition}{name}, $path, 'Keep the display name decoded');
+        my $target = $disk->resolve($entry->{token});
+        is($target->{root}, $bytes, 'Use filesystem bytes for the scan');
+        ok(eval { $disk->verify_directory($target); 1 }, 'Recheck the same directory');
+        rename $bytes, "$bytes.old" or die $!;
+        mkdir $bytes or die $!;
+        eval { $disk->verify_directory($target) };
+        like($@, qr/changed/, 'Reject a directory swapped during the scan');
+    }
+};
+
+subtest 'Only authenticated inventories can exceed the control request limit' => sub {
+    my $store = Mogura::Server::Store->new(state => "$temp/large");
+    my $app = Mogura::Server->new(store => $store);
+    my $t = Test::Mojo->new($app);
+    $store->register('fixture', 'a' x 64);
+    my $auth = {Authorization => 'Bearer ' . ('a' x 64)};
+    my $inventory = {
+        disks => [],
+        directories => [
+            map {
+                {
+                    name => "copy$_",
+                    selectable => 1,
+                    token => sprintf('%064x', $_),
+                    identity => {
+                        kind => 'directory',
+                        disk => {name => "copy$_"},
+                        partition => {name => "/snapshots/copy$_", inode => "$_"}
+                    }
+                }
+            } 1 .. 1300
+        ]
+    };
+    cmp_ok(length(Mojo::JSON::encode_json($inventory)),
+        '>', $app->max_request_size, 'Directory inventory exceeds the ordinary request budget');
+    my $origin = $t->ua->server->url->to_string;
+    $origin =~ s{/$}{};
+    my $config = Mogura::Scanner::Config->new(server => $origin);
+    my $client = Mogura::Scanner::Client->new(config => $config, ua => $t->ua, token => 'a' x 64);
+    my $node = Mogura::Scanner->new(config => $config, client => $client);
+    no warnings 'redefine';
+    local *Mogura::Scanner::Disk::inventory = sub { $inventory };
+    $node->_send_inventory({}, []);
+    is(scalar @{$store->inventories(1)->[0]{directories}}, 1300, 'Receive every directory');
+    $t->post_ok('/api/inventory' => json => $inventory)->status_is(401);
+    $inventory->{errors} = ['x' x INVENTORY_LIMIT];
+    $t->post_ok('/api/inventory' => $auth => json => $inventory)->status_is(413);
+    is(scalar @{$store->inventories(1)->[0]{directories}},
+        1300, 'Reject the oversized body atomically');
+    eval { $node->_send_inventory({}, []) };
+    like($@, qr/Inventory exceeds .*Reduce/, 'Explain how to recover from an oversized inventory');
+    my $withdrawn = $store->inventories(1)->[0];
+    like($withdrawn->{errors}[0], qr/Inventory exceeds/, 'Send a bounded diagnostic to the server');
+    ok(!$withdrawn->{directories}, 'Do not leave a partial or stale set of selectable sources');
+};
 
 subtest 'Allow only configured directories and recheck their identity' => sub {
     for my $entry (
@@ -246,9 +316,18 @@ subtest 'LVM ranges and selection' => sub {
     };
     my $report = sub { $cmd->report(encode_json({report => [{pvseg => [{%$row, @_}]}]})) };
     $report->();
+    $cmd->report(
+        Mogura::Scanner::Command->new->run(
+            [
+                $^X, '-e', 'warn "File descriptor leaked on pvs invocation.\n"; print $ARGV[0]',
+                $cmd->report
+            ]
+        )
+    );
     my ($volume) = logical_volumes($cmd, $pv);
     is($volume->{offset}, 5242880, 'Include the PV data offset');
     is($volume->{name}, 'my-vg/root', 'Name the LV');
+
     for my $change (
         [pv_count => 2],
         [segtype => 'thin'],

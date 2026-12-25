@@ -1,6 +1,11 @@
 Revision history for Mogura
 
 Unreleased
+    - Keep residual mounts visible across restarts and resume queued scans after cleanup.
+    - Separate LVM warnings from JSON output and recognize UTF-8 directory paths.
+    - Accept authenticated inventories up to 2 MiB and count active spool output once.
+    - Deliver logs containing NUL bytes and preserve scan failures when the log fills.
+    - Restore the latest pending search after clearing cached results.
     - Scan named directories, single-device Btrfs and contiguous linear LVM volumes.
     - Include separate /usr and /var volumes and display scanner capabilities.
     - Support 64-bit Perl 5.26 and later on x86_64 and aarch64 Linux.
