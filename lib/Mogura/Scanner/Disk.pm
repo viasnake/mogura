@@ -4,9 +4,12 @@ use Mojo::JSON qw(decode_json);
 use Mojo::File qw(path);
 use Digest::SHA qw(sha256_hex);
 use JSON::PP ();
+use POSIX ();
 use Cwd qw(abs_path);
-use Fcntl qw(O_RDONLY O_NONBLOCK);
+use Fcntl qw(O_RDONLY O_NONBLOCK O_NOFOLLOW O_DIRECTORY);
+use Mogura::Scanner::Config qw(trusted_path);
 use Mogura::Scanner::Command;
+use Mogura::Scanner::LVM qw(logical_volumes open_volume);
 
 # _IOR(0x12, 128, __u64) on x86_64 and aarch64, available since Linux 5.15.
 use constant BLKGETDISKSEQ => 0x80081280;
@@ -19,10 +22,11 @@ my %DRIVER = (
     ext4 => 'ext4',
     xfs => 'xfs',
     squashfs => 'squashfs',
+    btrfs => 'btrfs',
     erofs => 'erofs'
 );
 
-has 'config';
+has config => sub { Mogura::Scanner::Config->new };
 has command => sub { Mogura::Scanner::Command->new };
 has app_root => sub { abs_path(__FILE__) };
 has sysfs_root => '/sys/dev/block';
@@ -74,9 +78,74 @@ sub inventory {
 
     my $host = $self->host_target;
     my $inventory = eval { $self->_disk_inventory($host) };
-    return $inventory if $inventory;
-    return {host => $host, disks => [], errors => ["Disk discovery failed: $@"]};
+    $inventory //= {host => $host, disks => [], errors => ["Disk discovery failed: $@"]};
+    $inventory->{capabilities} = $self->capabilities;
+    $inventory->{directories} = [];
+    for my $source (@{$self->config->sources}) {
+        my $entry = eval { $self->directory_target($source, $host->{identity}{boot_id}) };
+        push @{$inventory->{directories}}, $entry // {name => $source->{name}, selectable => 0};
+    }
+    return $inventory;
 }
+
+sub directory_target {
+    my ($self, $source, $boot, $hold) = @_;
+    my $root = $source->{path};
+    trusted_path($root, 1);
+    for my $private ($self->config->state, $self->config->runtime, $self->config->token_file) {
+        next unless defined $private;
+        die 'Directory overlaps scanner files'
+            if index("$private/", "$root/") == 0 || index("$root/", "$private/") == 0;
+    }
+    sysopen my $fh, $root, O_RDONLY | O_NOFOLLOW | O_DIRECTORY or die "Open directory: $!";
+    my $fd = '/proc/' . $$ . '/fd/' . fileno($fh);
+    die 'Directory changed' unless (readlink($fd) // '') eq $root;
+    my ($dev, $ino) = stat $fh;
+    my ($mount_id) = path('/proc/self/fdinfo', fileno($fh))->slurp =~ /^mnt_id:\s*(\d+)/m;
+    die 'Missing directory identity' unless defined $ino && defined $mount_id;
+    my $identity = {
+        kind => 'directory',
+        boot_id => $boot,
+        disk => {name => $source->{name}},
+        partition => {name => $root, device => "$dev", inode => "$ino", mount_id => $mount_id}
+    };
+    return {
+        kind => 'directory',
+        name => $source->{name},
+        selectable => 1,
+        identity => $identity,
+        token => sha256_hex(JSON::PP->new->canonical->utf8->encode($identity)),
+        ($hold ? (handle => $fh, root => $root) : ()),
+    };
+}
+
+sub verify_directory {
+    my ($self, $target) = @_;
+    my $fd = '/proc/' . $$ . '/fd/' . fileno($target->{handle});
+    die 'Directory changed'
+        unless (readlink($fd) // '') eq $target->{root}
+        && $self->resolve($target->{token})->{kind} eq 'directory';
+}
+
+sub _tool {
+    my ($file) = @_;
+    return -f $file && -x _ && eval { trusted_path($file); 1 };
+}
+
+has capabilities => sub {
+    my ($self) = @_;
+    my %available = (directory => 1, split => 1);
+    my $kernel = (POSIX::uname())[2];
+    $available{btrfs} = 1
+        if _tool('/usr/bin/btrfs')
+        && (path('/proc/filesystems')->slurp =~ /\bbtrfs$/m
+        || glob("/lib/modules/$kernel/kernel/fs/btrfs/btrfs.ko*"));
+    if (-c '/dev/loop-control' && _tool('/usr/sbin/pvs') && _tool('/usr/sbin/blkid')) {
+        my $help = eval { $self->command->run(['/usr/sbin/pvs', '--longhelp']) };
+        $available{lvm} = 1 if defined $help && $help =~ /--devices\b/;
+    }
+    return \%available;
+};
 
 sub _disk_inventory {
     my ($self, $host) = @_;
@@ -88,6 +157,17 @@ sub _disk_inventory {
     # must pass both checks before any of its partitions can be selected.
     $self->_read_sysfs($nodes, $parents, \%busy);
     for my $mount (@{$self->mount_table}) {
+        if ($mount->{fstype} eq 'btrfs') {
+
+            # mountinfo uses an anonymous device number for Btrfs subvolumes.
+            my $source = eval { $self->device_number($mount->{source}) };
+            if ($source && $nodes->{$source}) {
+                $busy{$source} = 'Mounted Btrfs filesystem';
+            }
+            else {
+                push @errors, 'Cannot resolve mounted Btrfs filesystem';
+            }
+        }
         $busy{$mount->{number}} = 'Mounted filesystem';
         my $node = $nodes->{$mount->{number}} or next;
         push @{$node->{mountpoints}}, $mount->{target};
@@ -102,8 +182,12 @@ sub _disk_inventory {
     # Display the live root on its physical disks, including every backing
     # disk of LVM / RAID. This annotation never changes clone eligibility.
     my %root_devices;
-    $self->_exclude_ancestors($inventory->{host}{identity}{partition}{'maj:min'},
-        1, $parents, \%root_devices, {});
+    my $root = $host->{identity};
+    my $root_number =
+        $root->{partition}{fstype} eq 'btrfs'
+        ? $self->device_number($root->{disk}{name})
+        : $root->{partition}{'maj:min'};
+    $self->_exclude_ancestors($root_number, 1, $parents, \%root_devices, {});
     for my $disk (@{$inventory->{disks}}) {
         $disk->{system_root} = $root_devices{$disk->{'maj:min'}} ? 1 : 0;
     }
@@ -132,13 +216,17 @@ sub host_target {
 sub host_exclusions {
     my ($self) = @_;
 
-    # Limit live scans to the root filesystem and avoid scanning our own
-    # growing output and virtual filesystems. Software in temporary or cache
-    # directories is still evidence and must remain searchable.
+    # Keep local OS volumes, excluding nested mounts and our own output.
     my %paths = map { $_ => 1 } (
-        '/dev', '/proc', '/sys', '/run', $self->config->state,
+        '/dev',
+        '/proc',
+        '/sys',
+        '/run',
+        $self->config->state,
         $self->config->runtime,
-        map { $_->{target} } @{$self->mount_table},
+        map { $_->{target} }
+            grep { $_->{target} !~ m{\A/(?:usr|var)\z} || !exists $DRIVER{$_->{fstype}} }
+            @{$self->mount_table},
     );
     delete $paths{'/'};
     return [sort keys %paths];
@@ -229,6 +317,13 @@ sub _protect_scanner_storage {
         );
         my $mount = decode_json($json)->{filesystems}[0];
         my $number = $mount->{'maj:min'} // '';
+        if (($mount->{fstype} // '') eq 'btrfs') {
+
+            # findmnt appends the subvolume path in brackets.
+            my $source = $mount->{source} // '';
+            $source =~ s{\[/.*\]\z}{};
+            $number = $self->device_number($source);
+        }
         if ($nodes->{$number}) {
             $busy->{$number} = "Scanner storage: $protected_path";
         }
@@ -273,6 +368,10 @@ sub classify {
         $self->_exclude_ancestors($number, $busy->{$number}, $parents, \%excluded, {});
     }
 
+    my %uuids;
+    for my $node (values %$nodes) {
+        $uuids{$node->{uuid}}++ if length($node->{uuid} // '');
+    }
     my @physical_disks = sort { $a->{name} cmp $b->{name} }
         grep { $_->{type} eq 'disk' } values %$nodes;
     my @disks;
@@ -286,8 +385,35 @@ sub classify {
         # Every candidate inherits exclusions affecting any part of its disk.
         my @filesystems = @partitions ? @partitions : ($disk);
         my @targets;
-        for my $filesystem (@filesystems) {
-            push @targets, $self->_build_target($disk, $filesystem, $reasons, $boot_id);
+        for my $fs (@filesystems) {
+            my $type = $fs->{fstype} // '';
+            next unless $type eq 'btrfs' || $type eq 'LVM2_member';
+            push @$reasons, "Missing or duplicate $type UUID"
+                unless length($fs->{uuid} // '') && $uuids{$fs->{uuid}} == 1;
+            push @$reasons, "$type support unavailable"
+                unless $self->capabilities->{$type eq 'btrfs' ? 'btrfs' : 'lvm'};
+        }
+        my %volumes;
+        unless (@$reasons) {
+            for my $fs (@filesystems) {
+                next unless ($fs->{fstype} // '') eq 'LVM2_member';
+                eval { $volumes{$fs->{name}} = [logical_volumes($self->command, $fs)]; 1 }
+                    or push @$reasons, "Cannot inspect LVM: $@";
+            }
+        }
+        for my $fs (@filesystems) {
+            for my $volume (@{$volumes{$fs->{name}} // [undef]}) {
+                push @targets, $self->_build_target($disk, $fs, $reasons, $boot_id, $volume);
+            }
+        }
+
+        # Bind the selection to the siblings that may supply /usr or /var.
+        my @roots = grep { $_->{selectable} } @targets;
+        if (@roots > 1) {
+            my $layout = sha256_hex(join '', sort map { $_->{token} } @roots);
+            for my $root (@roots) {
+                $root->{token} = sha256_hex($root->{token} . $layout);
+            }
         }
         push @disks, {%$disk, targets => \@targets, reasons => $reasons};
     }
@@ -338,6 +464,7 @@ sub _disk_exclusion_reasons {
             $is_bios_boot_type
             ? $self->_is_bios_boot_partition($disk, $partition)
             : exists $DRIVER{$filesystem}
+            || ($filesystem eq 'LVM2_member' && length($partition->{uuid} // ''))
             || $filesystem eq 'swap'
             || ($is_efi && $filesystem eq 'vfat');
         unless ($partition->{type} eq 'part' && $supported) {
@@ -366,13 +493,13 @@ sub _is_bios_boot_partition {
 }
 
 sub _build_target {
-    my ($self, $disk, $filesystem, $disk_reasons, $boot_id) = @_;
+    my ($self, $disk, $filesystem, $disk_reasons, $boot_id, $volume) = @_;
 
     my @reasons = @$disk_reasons;
     if ($self->_is_bios_boot_partition($disk, $filesystem)) {
         push @reasons, 'BIOS boot partition: bootloader only, not scanned';
     }
-    elsif (!exists $DRIVER{$filesystem->{fstype} // ''}) {
+    elsif (!$volume && !exists $DRIVER{$filesystem->{fstype} // ''}) {
         push @reasons, 'Unsupported filesystem';
     }
 
@@ -384,9 +511,11 @@ sub _build_target {
         partition =>
             {map { $_ => $filesystem->{$_} } qw(name maj:min size start fstype uuid partuuid)},
     };
+    $identity->{volume} = $volume if $volume;
     my $canonical_identity = JSON::PP->new->canonical->encode($identity);
     return {
         %$filesystem,
+        ($volume ? (%$volume, partuuid => undef) : ()),
         reasons => \@reasons,
         identity => $identity,
         token => sha256_hex($canonical_identity),
@@ -400,12 +529,27 @@ sub resolve {
     my $host = $self->host_target;
     return $host if $host->{token} eq $token;
 
-    my @matches;
+    for my $source (@{$self->config->sources}) {
+        my $item = eval { $self->directory_target($source, $host->{identity}{boot_id}, 1) };
+        return $item if $item && $item->{token} eq $token;
+    }
+    my (@matches, @peers);
     for my $disk (@{$self->inventory->{disks}}) {
-        push @matches, grep { $_->{token} eq $token && $_->{selectable} } @{$disk->{targets}};
+        my @available = grep { $_->{selectable} } @{$disk->{targets}};
+        my @selected = grep { $_->{token} eq $token } @available;
+        next unless @selected;
+        push @matches, @selected;
+        @peers = grep { $_->{token} ne $token } @available;
     }
     die 'Disk missing, replaced, busy, unsupported, or no longer identifiable' unless @matches == 1;
     my $target = $matches[0];
+    $self->_open_target($_) for ($target, @peers);
+    $target->{peers} = \@peers;
+    return $target;
+}
+
+sub _open_target {
+    my ($self, $target) = @_;
     for my $item ($target->{identity}{disk}, $target->{identity}{partition}) {
         die 'Device identity changed'
             unless $self->device_number($item->{name}) eq $item->{'maj:min'};
@@ -451,6 +595,18 @@ sub _disk_sequence {
 
 sub make_readonly {
     my ($self, $target) = @_;
+
+    # Open sibling volumes before the first mount makes the whole disk busy.
+    my %seen;
+    for my $source ($target, @{$target->{peers} // []}) {
+        next if $seen{$source->{identity}{partition}{'maj:min'} // ''}++;
+        $self->_set_readonly($source);
+    }
+    return $self->resolve($target->{token});
+}
+
+sub _set_readonly {
+    my ($self, $target) = @_;
     $self->verify_sequence($target);
     for my $index (0, 1) {
         my $device = $self->device_path($target, $index);
@@ -458,9 +614,6 @@ sub make_readonly {
         my $result = $self->command->run(['/usr/sbin/blockdev', '--getro', $device]);
         die "Block read-only verification failed: $device" unless $result =~ /\A1\s*\z/;
     }
-
-    # Re-enumeration catches replacements or new host use during setro.
-    return $self->resolve($target->{token});
 }
 
 sub options {
@@ -469,23 +622,92 @@ sub options {
     # Read-only alone can still replay a journal or log. Suppress recovery
     # explicitly, without modifying UUIDs or repairing the guest filesystem.
     my $driver = $DRIVER{$filesystem} or die 'Unsupported filesystem';
+    return 'ro,nologreplay,nodev,nosuid,noexec' if $driver eq 'btrfs';
     return 'ro,noload,nodev,nosuid,noexec' if $driver eq 'ext4';
     return 'ro,norecovery,nouuid,nodev,nosuid,noexec' if $driver eq 'xfs';
     return 'ro,nodev,nosuid,noexec';
 }
 
+sub _check_btrfs {
+    my ($self, $target) = @_;
+    my $info = $self->command->run(
+        ['/usr/bin/btrfs', 'inspect-internal', 'dump-super', $self->device_path($target, 1)]);
+    my @ids = $info =~ /^fsid\s+(\S+)$/mg;
+    my @counts = $info =~ /^num_devices\s+(\d+)$/mg;
+    die 'Expected one matching Btrfs device'
+        unless @ids == 1
+        && $ids[0] eq $target->{uuid}
+        && @counts == 1
+        && $counts[0] == 1
+        && $info !~ /\bSEEDING\b/;
+}
+
+sub _btrfs_root {
+    my ($self, $mountpoint, $subvolumes) = @_;
+    my $output = $self->command->run(['/usr/bin/btrfs', 'subvolume', 'list', "$mountpoint"]);
+    my @roots;
+    for my $line (split /\n/, $output) {
+        next unless $line =~ /^ID (\d+) gen \d+ top level 5 path ([A-Za-z0-9_.\@+-]+)$/;
+        my ($id, $name) = ($1, $2);
+        next if $name eq '.' || $name eq '..';
+        my $dir = path($mountpoint, $name);
+        next if -l $dir || !-d $dir;
+        die 'Duplicate Btrfs subvolume' if exists $subvolumes->{$name};
+        $subvolumes->{$name} = $id;
+        next if -l $dir->child('etc');
+        push @roots, $id if -d $dir->child('etc');
+    }
+    my $etc = path($mountpoint, 'etc');
+    push @roots, 5 if !-l $etc && -d $etc;
+    die 'Expected a unique Btrfs OS root' unless @roots == 1;
+    return $roots[0];
+}
+
 sub mount {
     my ($self, $target, $mountpoint) = @_;
+    if (my $volume = $target->{identity}{volume}) {
+        $target->{handles}[2] = open_volume($target->{handles}[1], $volume);
+        $target->{'maj:min'} = $self->device_number($self->device_path($target, 2));
+    }
+    if ($target->{fstype} eq 'btrfs') {
+        $self->_check_btrfs($target);
+        $target->{subvolid} = 5;
+        $self->_mount_one($target, $mountpoint);
+        $target->{subvolumes} = {};
+        my $id = $self->_btrfs_root($mountpoint, $target->{subvolumes});
+        return if $id == 5;
+        $self->_unmount_one($target, $mountpoint);
+        $target->{subvolid} = $id;
+    }
+    $self->_mount_one($target, $mountpoint);
+}
+
+sub _mount_one {
+    my ($self, $target, $mountpoint) = @_;
+    $self->verify_sequence($target);
+    my $options = $self->options($target->{fstype});
+    $options .= ",subvolid=$target->{subvolid}" if defined $target->{subvolid};
     $self->command->run(
         [
             '/usr/bin/mount', '--no-canonicalize',
             '-t', $DRIVER{$target->{fstype}},
-            '-o', $self->options($target->{fstype}),
-            '--', $self->device_path($target, 1),
+            '-o', $options,
+            '--', $self->device_path($target, $target->{identity}{volume} ? 2 : 1),
             "$mountpoint"
         ]
     );
     $self->verify_mount($target, $mountpoint);
+}
+
+sub _same_source {
+    my ($self, $target, $entry) = @_;
+    if ($target->{fstype} eq 'btrfs') {
+        return
+            $entry->{fstype} eq 'btrfs'
+            && $self->device_number($entry->{source}) eq $target->{'maj:min'}
+            && grep { $_ eq "subvolid=$target->{subvolid}" } split /,/, $entry->{options};
+    }
+    return $entry->{number} eq $target->{'maj:min'} && $entry->{root} eq '/';
 }
 
 sub verify_mount {
@@ -496,26 +718,97 @@ sub verify_mount {
     my @mounts = grep { $_->{target} eq "$mountpoint" } @{$self->mount_table};
     die 'Mount source verification failed'
         unless @mounts == 1
-        && $mounts[0]{root} eq '/'
-        && $mounts[0]{number} eq $target->{'maj:min'}
+        && $self->_same_source($target, $mounts[0])
         && exists $DRIVER{$target->{fstype}}
         && $mounts[0]{fstype} eq $DRIVER{$target->{fstype}};
     my %actual = map { $_ => 1 } split /,/, $mounts[0]{options};
     for my $required (split /,/, $self->options($target->{fstype})) {
 
         # The kernel reports ext4 noload as norecovery.
+        next
+            if $required eq 'nologreplay' && ($actual{'rescue=nologreplay'} || $actual{norecovery});
         next if $required eq 'noload' && $actual{norecovery};
         die "Missing mount safety option: $required" unless $actual{$required};
     }
     $self->verify_sequence($target);
-    for my $index (0, 1) {
+    for my $index (0 .. ($target->{identity}{volume} ? 2 : 1)) {
         my $value = $self->command->run(
             ['/usr/sbin/blockdev', '--getro', $self->device_path($target, $index)]);
         die 'Block device is no longer read-only' unless $value =~ /\A1\s*\z/;
     }
+    for my $child (@{$target->{mounted_children} // []}) {
+        $self->verify_mount(@$child);
+    }
+}
+
+sub _matches_spec {
+    my ($target, $spec) = @_;
+    return 1 if length($target->{uuid} // '') && $spec eq "UUID=$target->{uuid}";
+    return 1 if length($target->{partuuid} // '') && $spec eq "PARTUUID=$target->{partuuid}";
+    return unless $target->{identity}{volume};
+    my $mapper = $target->{name} =~ s/-/--/gr;
+    $mapper =~ tr{/}{-};
+    return $spec eq "/dev/$target->{name}" || $spec eq "/dev/mapper/$mapper";
+}
+
+sub _child_source {
+    my ($self, $target, $entry) = @_;
+    my ($spec, $type, $options) = @$entry;
+    my @matches = grep { _matches_spec($_, $spec) } ($target, @{$target->{peers}});
+    die 'Ambiguous filesystem identifier' if @matches > 1;
+    my $child = $matches[0] or return;
+    return unless $type eq 'auto' || $type eq $child->{fstype};
+    return $child if $child != $target && $child->{fstype} ne 'btrfs';
+    return unless $child == $target && $target->{subvolumes};
+
+    # Translate the guest path to a previously enumerated ID. Never forward
+    # a guest's mount path, helper name or mount options to mount(8).
+    my @names = $options =~ m{(?:^|,)subvol=/?([^,]+)}g;
+    return unless @names == 1;
+    my $id = $target->{subvolumes}{$names[0]} or return;
+    return if $id == $target->{subvolid};
+    return {
+        (map { $_ => $target->{$_} } qw(handles identity maj:min fstype uuid)),
+        subvolid => $id,
+        token => "subvolume-$id",
+    };
+}
+
+sub mount_children {
+    my ($self, $target, $root, $entries) = @_;
+    my %used;
+    for my $name (qw(usr var)) {
+        my $refs = $entries->{$name} or next;
+        die "Ambiguous /$name entry" unless @$refs == 1;
+        my $child = $self->_child_source($target, $refs->[0]) or next;
+        die "Repeated /$name device" if $used{$child->{token}}++;
+        my $dest = path($root, $name);
+        die "Unsafe /$name mountpoint"
+            if -l $dest
+            || !-d $dest
+            || grep { $_->{target} eq "$dest" } @{$self->mount_table};
+        push @{$target->{mounted_children}}, [$child, $dest];
+        if ($child->{subvolid}) {
+            $self->_mount_one($child, $dest);
+        }
+        else {
+            $self->mount($child, $dest);
+        }
+    }
 }
 
 sub unmount {
+    my ($self, $target, $mountpoint) = @_;
+    for my $child (reverse @{$target->{mounted_children} // []}) {
+        $self->_unmount_one(@$child);
+    }
+    $self->_unmount_one($target, $mountpoint);
+    for my $source ($target, @{$target->{peers} // []}) {
+        delete $source->{handles}[2] if $source->{identity}{volume};
+    }
+}
+
+sub _unmount_one {
     my ($self, $target, $mountpoint) = @_;
 
     # Never detach an unexpected filesystem that appeared at our mountpoint.
@@ -524,7 +817,7 @@ sub unmount {
     return unless @mounts;
     die 'Refusing cleanup: unexpected mount source'
         unless @mounts == 1
-        && $mounts[0]{number} eq $target->{'maj:min'};
+        && $self->_same_source($target, $mounts[0]);
     $self->command->run(['/usr/bin/umount', '--', "$mountpoint"]);
     die 'Mount remains after umount'
         if grep { $_->{target} eq "$mountpoint" } @{$self->mount_table};

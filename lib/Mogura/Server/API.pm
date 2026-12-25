@@ -235,8 +235,22 @@ sub _secure_connection {
 sub _valid_inventory {
     my ($inv) = @_;
     return unless ref $inv eq 'HASH' && ref $inv->{disks} eq 'ARRAY';
-    for my $key (qw(blocked errors)) { return unless ref($inv->{$key} // []) eq 'ARRAY' }
+    for my $key (qw(blocked errors directories)) {
+        return unless ref($inv->{$key} // []) eq 'ARRAY';
+    }
+    return unless ref($inv->{capabilities} // {}) eq 'HASH';
     my @targets;
+    for my $source (@{$inv->{directories} // []}) {
+        return
+            unless ref $source eq 'HASH'
+            && !ref($source->{name})
+            && ($source->{name} // '') =~ /\A[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\z/;
+        next unless $source->{selectable};
+        return
+            unless ref $source->{identity} eq 'HASH'
+            && ($source->{identity}{kind} // '') eq 'directory';
+        push @targets, $source;
+    }
     for my $disk (@{$inv->{disks}}) {
         return
             unless ref $disk eq 'HASH'

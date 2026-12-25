@@ -10,7 +10,7 @@ use Mogura::Scanner::Disk;
 
 # Model a scanner root on LVM and a separate ext4 clone using device numbers,
 # so parent traversal can be tested without reading the host device inventory.
-my $disk = Mogura::Scanner::Disk->new(config => Mogura::Scanner::Config->new);
+my $disk = Mogura::Scanner::Disk->new(config => Mogura::Scanner::Config->new, capabilities => {});
 my %nodes = (
     '8:0' => {
         name => '/dev/sda',
@@ -469,6 +469,9 @@ like($@, qr/descriptor unavailable/, 'Sequence checks require held device descri
                 source => '/dev/mapper/root',
                 fstype => 'ext4'
             },
+            {target => '/usr', fstype => 'ext4', number => '8:4'},
+            {target => '/var', fstype => 'btrfs', number => '0:15', source => '/dev/sda1'},
+            {target => '/var/lib/other', fstype => 'nfs', number => '0:33'},
             {target => '/mnt/other', number => '8:17', source => '/dev/sdb1', fstype => 'ext4'},
         ];
     }
@@ -483,6 +486,8 @@ ok(
     grep($_ eq '/var/lib/mogura-scanner', @$exclusions),
     'Live scan excludes its own generated results'
 );
+ok(!grep($_ eq '/usr' || $_ eq '/var', @$exclusions), 'Include local system mounts');
+ok(grep($_ eq '/var/lib/other', @$exclusions), 'Keep nested mounts excluded');
 ok(grep($_ eq '/mnt/other', @$exclusions), 'Live scan excludes other mounts');
 ok(!grep($_ eq '.' || $_ eq '/', @$exclusions), 'Live scan never excludes its root');
 
@@ -499,6 +504,7 @@ isnt($live_disk->host_target->{token},
 
     package InventoryDisk;
     use Mojo::Base 'HostDisk';
+    sub device_number { '8:1' }
     sub _read_block_devices { return (\%nodes, \%parents) }
     sub _read_sysfs { return }
     sub _protect_scanner_storage { return }

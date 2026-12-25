@@ -151,10 +151,11 @@
         <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= date_time($scan->{started_at}) %></dd>
         <dt class="text-slate-500"><%= l('scan_finished_utc') %></dt>
         <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= date_time($scan->{finished_at}) %></dd>
-        <dt class="text-slate-500"><%= l('disk') %></dt>
+        <dt class="text-slate-500"><%= l($scan->{removal} eq 'directory' ? 'directory' : 'disk') %></dt>
         <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= display($scan->{target}{disk}{name}) %></dd>
-        <dt class="text-slate-500"><%= l('root_device') %></dt>
-        <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= display($scan->{target}{partition}{name}) %></dd>
+        <dt class="text-slate-500"><%= l($scan->{removal} eq 'directory' ? 'scan_target' : 'root_device') %></dt>
+        <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= display($scan->{target}{volume} ? $scan->{target}{volume}{name} : $scan->{target}{partition}{name}) %></dd>
+        % unless ($scan->{removal} eq 'directory') {
         <dt class="text-slate-500"><%= l($scan->{removal} eq 'system_volume' ? 'volume_type' : 'disk_removal') %></dt>
         % if ($scan->{removal} ne 'system_volume' && $scan->{cleanup_status} eq 'unmounted') {
         <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0" data-removal="<%= $scan->{id} %>" role="status"><%= l('do_not_disconnect') %></dd>
@@ -165,6 +166,7 @@
         <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= display($scan->{target}{disk}{serial}) %></dd>
         <dt class="text-slate-500"><%= l('wwn') %></dt>
         <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= display($scan->{target}{disk}{wwn}) %></dd>
+        % }
         <dt class="text-slate-500"><%= l('syft_version') %></dt>
         <dd class="mb-3 min-w-0 wrap-anywhere sm:mb-0"><%= display($scan->{syft_version}) %></dd>
         <dt class="text-slate-500"><%= l('grype_version') %></dt>

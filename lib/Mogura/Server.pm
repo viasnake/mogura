@@ -248,18 +248,25 @@ sub _submission_response {
     return $controller->redirect_to("/scans/$id");
 }
 
+sub _volume_label {
+    my ($scan) = @_;
+    my $kind = $scan->{target}{kind} // '';
+    return 'directory' if $kind eq 'directory';
+    return 'system_volume' if $kind eq 'host';
+    return undef;
+}
+
 sub _removal_status {
     my ($self, $c) = @_;
     my $scan = $self->store->get($c->stash('id')) or return $c->reply->not_found;
     my $ttl = $self->store->inventory_ttl($scan->{scanner_id});
-    my $host = ($scan->{target}{kind} // '') eq 'host';
-    my $safe = !$host && $ttl && $self->store->can_disconnect($scan);
+    my $volume = _volume_label($scan);
+    my $safe = !$volume && $ttl && $self->store->can_disconnect($scan);
     return $c->render(
         json => {
             id => $scan->{id},
             connection => $c->l($ttl ? 'online' : 'offline'),
-            removal =>
-                $c->l($host ? 'system_volume' : $safe ? 'can_disconnect' : 'do_not_disconnect'),
+            removal => $c->l($volume // ($safe ? 'can_disconnect' : 'do_not_disconnect')),
             valid_for_ms => $safe ? int($ttl * 1000) : 0,
         }
     );
@@ -272,8 +279,8 @@ sub _show_scan {
     return $controller->reply->not_found unless $scan;
 
     $scan->{online} = $self->store->inventory_ttl($scan->{scanner_id}) > 0;
-    my $host = ($scan->{target}{kind} // '') eq 'host';
-    $scan->{removal} = $host ? 'system_volume' : 'do_not_disconnect';
+    my $volume = _volume_label($scan);
+    $scan->{removal} = $volume // 'do_not_disconnect';
     my $artifacts = $self->_artifacts($scan->{id});
     my (%versions, %result_states);
     my $results = Mogura::Server::Results->new(state => $self->store->state);

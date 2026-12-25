@@ -1,6 +1,8 @@
 Revision history for Mogura
 
 Unreleased
+    - Scan named directories, single-device Btrfs and contiguous linear LVM volumes.
+    - Include separate /usr and /var volumes and display scanner capabilities.
     - Support 64-bit Perl 5.26 and later on x86_64 and aarch64 Linux.
     - Scan attached ext2, ext3, SquashFS and EROFS filesystems.
     - Allow live scans when block-device discovery is incomplete.

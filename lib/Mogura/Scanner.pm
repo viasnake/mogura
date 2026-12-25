@@ -261,7 +261,10 @@ sub _reconcile_spool {
     my $mounts = $self->managed_mounts;
     my %owned =
         map { ($self->config->mounts . "/$_") => 1 } grep { $active->{$_}{slot} } keys %$active;
-    my @blocked = grep { !$owned{$_} } @$mounts;
+    my @blocked = grep {
+        my $base = s{/(?:usr|var)\z}{}r;
+        !$owned{$base}
+    } @$mounts;
     my %pending;
     my $sending = grep { !$_->{slot} } values %$active;
     my ($next_id, $transfer, $next_due);

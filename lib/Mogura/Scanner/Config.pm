@@ -18,6 +18,7 @@ has syft => '/usr/local/bin/syft';
 has grype => '/usr/local/bin/grype';
 has command_timeout => 3600;
 has upload_timeout => 300;
+has sources => sub { [] };
 has exclude_paths => sub { [] };
 has jobs => 2;
 has inventory_interval => 10;
@@ -94,6 +95,22 @@ sub _validate {
         elsif ($key =~ /\A(?:token_file|state|runtime|syft|grype)\z/) {
             die "$error requires an absolute path without dot components\n"
                 unless _absolute($value);
+        }
+        elsif ($key eq 'sources') {
+            die "$error requires a list of directories\n" unless ref $value eq 'ARRAY';
+            my (%names, %paths);
+            for my $item (@$value) {
+                die "$error requires type, name and path\n"
+                    unless ref $item eq 'HASH'
+                    && keys(%$item) == 3
+                    && ($item->{type} // '') eq 'directory'
+                    && !ref($item->{name})
+                    && ($item->{name} // '') =~ /\A[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\z/
+                    && _absolute($item->{path})
+                    && $item->{path} !~ m{//|/\z|[[:cntrl:]]};
+                die "$error duplicate directory name or path\n"
+                    if $names{$item->{name}}++ || $paths{$item->{path}}++;
+            }
         }
         elsif ($key eq 'exclude_paths') {
             die "$error requires an array of absolute literal paths\n"

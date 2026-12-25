@@ -2,6 +2,12 @@
 server: https://mogura.example.com
 token_file: /etc/mogura/scanner-token
 
+# Optional directories on the scanner. Use a root-owned path without symlinks.
+# sources:
+#   - type: directory
+#     name: backup-server01
+#     path: /mnt/backup/server01
+
 # Maximum number of simultaneous scans.
 jobs: 2
 
