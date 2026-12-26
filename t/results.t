@@ -40,6 +40,23 @@ $source->spurt(
 my $revision = $results->revision($source);
 ok($results->build($source, $file, 'grype', $revision), 'Build index from streaming input');
 ok($results->ready($file, $revision), 'Index revision matches artifact');
+my $summary = $results->summary($file, $revision, 'grype');
+is_deeply(
+    $summary,
+    {
+        total => 125,
+        severities => {
+            Critical => 62,
+            High => 63,
+            Medium => 0,
+            Low => 0,
+            Negligible => 0,
+            Unknown => 0,
+        },
+    },
+    'Summary reports total and severity breakdown from existing index'
+);
+ok(!$results->summary($file, 'stale-revision', 'grype'), 'Summary rejects stale revision');
 my $page = $results->page($file, $revision, {});
 is($page->{total}, 125, 'Full count');
 is(scalar @{$page->{rows}}, 60, 'Only bounded window returned');

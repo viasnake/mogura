@@ -1,5 +1,15 @@
 % if (!@$inventory) {
-<p><%= l('no_scanners') %></p>
+<div class="mogura-card flex flex-col items-center justify-center px-6 py-12 text-center">
+    <span class="mb-3 inline-flex size-11 items-center justify-center rounded-full bg-slate-100 text-slate-500" aria-hidden="true">
+        <svg class="size-5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2.5" y="4" width="15" height="5" rx="1.5"/>
+            <rect x="2.5" y="11" width="15" height="5" rx="1.5"/>
+            <circle cx="14.5" cy="6.5" r="0.6" fill="currentColor" stroke="none"/>
+            <circle cx="14.5" cy="13.5" r="0.6" fill="currentColor" stroke="none"/>
+        </svg>
+    </span>
+    <p class="text-sm font-medium text-slate-700"><%= l('no_scanners') %></p>
+</div>
 % }
 % my $single = @$inventory == 1 && $page == 1;
 % for my $snapshot (@$inventory) {
@@ -14,54 +24,60 @@
 % my $host_selected = 0;
 % my $host_unavailable = $inventory->{stale} || @{$inventory->{blocked} // []};
 % my $unavailable = $host_unavailable || @{$inventory->{errors} // []};
-<section class="my-6 min-w-0 rounded-lg border border-slate-200 bg-white p-4 sm:p-6">
-    <header class="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+<section class="mogura-card min-w-0 overflow-hidden">
+    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-5 py-4">
         <div class="min-w-0">
-            <p class="text-xs font-medium text-slate-600"><%= l('scanner') %></p>
-            <h2 class="text-lg font-semibold wrap-anywhere"><%= $inventory->{scanner_id} %></h2>
+            <p class="text-[11px] font-medium uppercase tracking-wide text-slate-500"><%= l('scanner') %></p>
+            <h2 class="font-mono text-base font-semibold text-slate-900 wrap-anywhere"><%= $inventory->{scanner_id} %></h2>
         </div>
-        <span class="inline-flex items-center gap-2 text-sm text-slate-700">
-            <span aria-hidden="true" class="size-2 rounded-full <%= $inventory->{stale} ? 'bg-slate-400' : 'bg-emerald-600' %>"></span>
-            <%= l($inventory->{stale} ? 'offline' : 'online') %>
-        </span>
+        <span class="mogura-pill" data-online="<%= $inventory->{stale} ? 'false' : 'true' %>"><%= l($inventory->{stale} ? 'offline' : 'online') %></span>
     </header>
+
+    <div class="p-5">
 % if ($inventory->{stale}) {
-<p class="my-5 rounded-md border border-amber-200 bg-amber-50 p-4 text-amber-900 wrap-anywhere"><%= l('inventory_stale') %></p>
+        <p class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 wrap-anywhere"><%= l('inventory_stale') %></p>
 % }
 % if (@{$inventory->{errors} // []}) {
-<details class="my-5 rounded-md border border-amber-200 bg-amber-50 p-4 text-amber-900 wrap-anywhere">
-    <summary class="cursor-pointer font-semibold group-open:mb-5"><%= l('discovery_failed') %></summary>
-    % for my $error (@{$inventory->{errors}}) {
-    <pre class="mt-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere"><%= $error eq 'Cannot retrieve disk information.' ? l('inventory_unavailable') : $error %></pre>
-    % }
-</details>
+        <details class="group mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 wrap-anywhere">
+            <summary class="cursor-pointer font-semibold group-open:mb-3"><%= l('discovery_failed') %></summary>
+            % for my $error (@{$inventory->{errors}}) {
+            <pre class="mt-2 rounded bg-white/70 p-2.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere"><%= $error eq 'Cannot retrieve disk information.' ? l('inventory_unavailable') : $error %></pre>
+            % }
+        </details>
 % }
 % if (@{$inventory->{blocked} // []}) {
-<aside class="my-5 rounded-md border border-red-200 bg-red-50 p-4 text-red-900 wrap-anywhere">
-    <strong><%= l('mounts_remain') %></strong>
-    <ul class="mt-3 list-disc space-y-1 pl-5">
-    % for my $mount (@{$inventory->{blocked}}) {
-        <li><%= $mount %></li>
-    % }
-    </ul>
-</aside>
+        <aside class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 wrap-anywhere">
+            <strong class="font-semibold"><%= l('mounts_remain') %></strong>
+            <ul class="mt-2 list-disc space-y-1 pl-5 font-mono text-xs">
+            % for my $mount (@{$inventory->{blocked}}) {
+                <li><%= $mount %></li>
+            % }
+            </ul>
+        </aside>
 % }
 
 % my $caps = $inventory->{capabilities} // {};
 % my @features = grep { $caps->{$_} } qw(directory btrfs lvm split);
 % if (@features) {
 % my %labels = (directory => l('directory'), btrfs => 'Btrfs', lvm => 'LVM', split => l('split_volumes'));
-    <p class="mb-3 text-xs text-slate-600"><%= l('features') %>: <%= join(' · ', @labels{@features}) %></p>
+        <p class="mb-4 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+            <span class="font-medium text-slate-500"><%= l('features') %>:</span>
+            <span><%= join(' · ', @labels{@features}) %></span>
+        </p>
 % }
-    <h3 class="mb-3 font-semibold"><%= l(@{$inventory->{directories} // []} ? 'scan_target' : 'select_disk') %></h3>
+        <h3 class="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500"><%= l(@{$inventory->{directories} // []} ? 'scan_target' : 'select_disk') %></h3>
 
-        <div class="space-y-4" data-disk-list>
+        <div class="space-y-3" data-disk-list>
         % for my $source (@{$inventory->{directories} // []}) {
-        <label class="flex items-start gap-3 rounded-md border border-slate-200 px-4 py-3 has-checked:bg-blue-50 has-disabled:text-slate-500">
-            <input class="mt-1.5 size-4 shrink-0 accent-blue-700" type="radio" name="target" data-target-kind="directory"
+        <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 transition-colors hover:bg-slate-50/80 has-checked:bg-blue-50/70 has-checked:ring-1 has-checked:ring-inset has-checked:ring-blue-300 has-disabled:cursor-not-allowed has-disabled:bg-slate-50/70 has-disabled:text-slate-500">
+            <input class="mt-1 size-4 shrink-0 accent-blue-700" type="radio" name="target" data-target-kind="directory" data-target-label="<%= $inventory->{scanner_id} %> / <%= $source->{name} %>"
                    value="<%= $inventory->{scanner_id} %>:<%= $source->{token} // '' %>" required <%= $host_unavailable || !$source->{selectable} ? 'disabled' : '' %>>
-            <span class="wrap-anywhere"><strong><%= $source->{name} %></strong> · <%= l('directory') %>
-                <small class="block text-xs text-slate-500"><%= $source->{selectable} ? $source->{identity}{partition}{name} : l('unselectable') %></small>
+            <span class="min-w-0 wrap-anywhere">
+                <span class="flex flex-wrap items-center gap-2">
+                    <strong class="font-mono text-sm font-semibold text-slate-900"><%= $source->{name} %></strong>
+                    <span class="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600"><%= l('directory') %></span>
+                </span>
+                <small class="mt-1 block font-mono text-xs text-slate-500"><%= $source->{selectable} ? $source->{identity}{partition}{name} : l('unselectable') %></small>
             </span>
         </label>
         % }
@@ -72,52 +88,56 @@
         % my $selectable = grep { $_->{selectable} } @{$disk->{targets}};
         % my $reasons = exclusion_reasons($disk->{reasons} // []);
         % my %disk_reasons = map { $_ => 1 } @{$disk->{reasons} // []};
-        <div class="overflow-hidden rounded-md border border-slate-200" role="group" aria-label="<%= $disk->{name} %>">
-            <div class="flex flex-wrap items-baseline gap-x-4 gap-y-2 px-4 py-3 text-xs wrap-anywhere">
-                <strong class="font-mono text-xs wrap-anywhere"><%= $disk->{name} %></strong>
+        % my $disk_status_label = $is_system ? l('system') : $selectable && !$unavailable ? l('selectable') : l('unselectable');
+        % my $disk_status_class = $is_system ? 'border-slate-200 bg-slate-100 text-slate-700' : $selectable && !$unavailable ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-500';
+        <div class="overflow-hidden rounded-lg border border-slate-200 bg-white" role="group" aria-label="<%= $disk->{name} %>">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 bg-slate-50/70 px-4 py-2.5 text-xs wrap-anywhere">
+                <strong class="font-mono text-xs font-semibold text-slate-900 wrap-anywhere"><%= $disk->{name} %></strong>
                 % if (defined $disk->{size}) {
-                <span><%= sprintf('%.1f GiB', $disk->{size} / 1073741824) %></span>
+                <span class="font-mono tabular-nums text-slate-600"><%= sprintf('%.1f GiB', $disk->{size} / 1073741824) %></span>
                 % }
                 % if (length($disk->{pttype} // '')) {
-                <span><%= l('partition_table') %>: <%= $disk->{pttype} %></span>
+                <span class="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-slate-600 ring-1 ring-slate-200"><%= l('partition_table') %>: <%= $disk->{pttype} %></span>
                 % }
-                <span class="ml-auto text-slate-600"><%= $is_system ? l('system') : $selectable && !$unavailable ? l('selectable') : l('unselectable') %></span>
+                <span class="ml-auto rounded-full border px-2 py-0.5 text-[11px] font-medium <%= $disk_status_class %>"><%= $disk_status_label %></span>
             </div>
             % if ($disk->{serial} || $disk->{wwn}) {
-            <p class="mb-3 px-4 text-xs text-slate-600 wrap-anywhere">
+            <p class="border-t border-slate-100 bg-slate-50/40 px-4 py-1.5 font-mono text-[11px] text-slate-500 wrap-anywhere">
                 % if ($disk->{serial}) {
-                Serial: <%= $disk->{serial} %>
+                <span class="mr-3">Serial: <span class="text-slate-700"><%= $disk->{serial} %></span></span>
                 % }
                 % if ($disk->{wwn}) {
-                WWN: <%= $disk->{wwn} %>
+                <span>WWN: <span class="text-slate-700"><%= $disk->{wwn} %></span></span>
                 % }
             </p>
             % }
             % if ($is_system) {
-            <label class="flex items-start gap-3 border-t border-slate-200 px-4 py-3 has-checked:bg-blue-50 has-disabled:bg-slate-50 has-disabled:text-slate-500 [&>span]:min-w-0 [&>span]:wrap-anywhere">
-                <input class="mt-1.5 size-4 shrink-0 accent-blue-700" type="radio" name="target" value="<%= $inventory->{scanner_id} %>:<%= $host->{token} %>" data-target-kind="host"
+            <label class="flex cursor-pointer items-start gap-3 border-t border-slate-200 px-4 py-3 transition-colors hover:bg-slate-50/80 has-checked:bg-blue-50/70 has-checked:ring-1 has-checked:ring-inset has-checked:ring-blue-300 has-disabled:cursor-not-allowed has-disabled:bg-slate-50/70 has-disabled:text-slate-500 [&>span]:min-w-0 [&>span]:wrap-anywhere">
+                <input class="mt-1 size-4 shrink-0 accent-blue-700" type="radio" name="target" value="<%= $inventory->{scanner_id} %>:<%= $host->{token} %>" data-target-kind="host" data-target-label="<%= $inventory->{scanner_id} %> / <%= l('system_volume') %>"
                        <%= $checked ? 'checked' : '' %> required <%= $host_unavailable ? 'disabled' : '' %>>
-                <span>
-                    <strong><%= l('system_volume') %></strong>
-                    <%= display($host->{identity}{partition}{fstype}) %>
+                <span class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                    <strong class="font-medium text-slate-900"><%= l('system_volume') %></strong>
+                    <span class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-600"><%= display($host->{identity}{partition}{fstype}) %></span>
                 </span>
             </label>
             % } else {
             % if (@$reasons) {
-            <p class="mb-3 px-4 text-xs text-red-700 wrap-anywhere"><%= join(' · ', @$reasons) %></p>
+            <p class="border-t border-red-100 bg-red-50/50 px-4 py-2 text-xs text-red-700 wrap-anywhere"><%= join(' · ', @$reasons) %></p>
             % }
             % for my $target (@{$disk->{targets}}) {
             % my @mountpoints = grep { defined $_ && length $_ } @{$target->{mountpoints} // []};
             % my $disabled = !$target->{selectable} || $unavailable;
             % my $target_reasons = exclusion_reasons([grep { !$disk_reasons{$_} } @{$target->{reasons}}]);
-            <label class="flex items-start gap-3 border-t border-slate-200 px-4 py-3 has-checked:bg-blue-50 has-disabled:bg-slate-50 has-disabled:text-slate-500 [&>span]:min-w-0 [&>span]:wrap-anywhere">
-                <input class="mt-1.5 size-4 shrink-0 accent-blue-700" type="radio" name="target" value="<%= $inventory->{scanner_id} %>:<%= $target->{token} %>" data-target-kind="clone"
+            <label class="flex cursor-pointer items-start gap-3 border-t border-slate-200 px-4 py-3 transition-colors hover:bg-slate-50/80 has-checked:bg-blue-50/70 has-checked:ring-1 has-checked:ring-inset has-checked:ring-blue-300 has-disabled:cursor-not-allowed has-disabled:bg-slate-50/70 has-disabled:text-slate-500 [&>span]:min-w-0 [&>span]:wrap-anywhere">
+                <input class="mt-1 size-4 shrink-0 accent-blue-700" type="radio" name="target" value="<%= $inventory->{scanner_id} %>:<%= $target->{token} %>" data-target-kind="clone" data-target-label="<%= $inventory->{scanner_id} %> / <%= $target->{name} %>"
                        required <%= $disabled ? 'disabled' : '' %>>
-                <span>
-                    <strong><%= $target->{name} %></strong>
-                    <%= l('filesystem') %>: <%= length($target->{fstype} // '') ? $target->{fstype} : l('filesystem_none') %>
-                    · <%= sprintf('%.1f GiB', ($target->{size} // 0) / 1073741824) %>
-                    <small class="block text-xs text-slate-500"><%= @mountpoints ? join(', ', @mountpoints) : l('not_mounted') %></small>
+                <span class="block w-full">
+                    <span class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <strong class="font-mono text-sm font-semibold text-slate-900"><%= $target->{name} %></strong>
+                        <span class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-700"><%= l('filesystem') %>: <%= length($target->{fstype} // '') ? $target->{fstype} : l('filesystem_none') %></span>
+                        <span class="font-mono text-xs tabular-nums text-slate-600"><%= sprintf('%.1f GiB', ($target->{size} // 0) / 1073741824) %></span>
+                    </span>
+                    <small class="mt-1 block font-mono text-xs text-slate-500"><%= @mountpoints ? join(', ', @mountpoints) : l('not_mounted') %></small>
                     % if (@$target_reasons) {
                     <span class="mt-1 block text-xs text-red-700"><%= join(' · ', @$target_reasons) %></span>
                     % }
@@ -125,23 +145,23 @@
             </label>
             % }
             % if (!@{$disk->{targets}}) {
-            <p class="mb-3 px-4 text-xs text-slate-600 wrap-anywhere"><%= l('no_filesystem') %></p>
+            <p class="border-t border-slate-200 px-4 py-3 text-xs text-slate-500 wrap-anywhere"><%= l('no_filesystem') %></p>
             % }
             % }
         </div>
         % }
         </div>
-
+    </div>
 </section>
 % }
 
 % if ($page > 1 || $more) {
-<nav class="flex gap-4">
+<nav class="mogura-pager pt-1">
     % if ($page > 1) {
-    <a href="<%= url_for('/')->query(page=>$page-1) %>"><%= l('previous') %></a>
+    <a class="mogura-btn mogura-btn-secondary mogura-btn-sm" href="<%= url_for('/')->query(page => $page - 1) %>"><%= l('previous') %></a>
     % }
     % if ($more) {
-    <a href="<%= url_for('/')->query(page=>$page+1) %>"><%= l('next') %></a>
+    <a class="mogura-btn mogura-btn-secondary mogura-btn-sm" href="<%= url_for('/')->query(page => $page + 1) %>"><%= l('next') %></a>
     % }
 </nav>
 % }

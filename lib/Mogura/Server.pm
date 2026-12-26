@@ -262,11 +262,14 @@ sub _removal_status {
     my $ttl = $self->store->inventory_ttl($scan->{scanner_id});
     my $volume = _volume_label($scan);
     my $safe = !$volume && $ttl && $self->store->can_disconnect($scan);
+    my $removal_state = $volume // ($safe ? 'can_disconnect' : 'do_not_disconnect');
     return $c->render(
         json => {
             id => $scan->{id},
             connection => $c->l($ttl ? 'online' : 'offline'),
-            removal => $c->l($volume // ($safe ? 'can_disconnect' : 'do_not_disconnect')),
+            online => $ttl ? 1 : 0,
+            removal => $c->l($removal_state),
+            removal_state => $removal_state,
             valid_for_ms => $safe ? int($ttl * 1000) : 0,
         }
     );
@@ -282,14 +285,17 @@ sub _show_scan {
     my $volume = _volume_label($scan);
     $scan->{removal} = $volume // 'do_not_disconnect';
     my $artifacts = $self->_artifacts($scan->{id});
-    my (%versions, %result_states);
+    my (%versions, %result_states, %summaries);
     my $results = Mogura::Server::Results->new(state => $self->store->state);
 
     for my $kind (qw(syft grype)) {
         next unless $artifacts->{$kind};
         my $revision = $results->revision($artifacts->{$kind});
         my $file = $results->available($scan->{id}, $kind, $revision);
-        $versions{$kind} = $results->version($file, $revision) if $file;
+        if ($file) {
+            $versions{$kind} = $results->version($file, $revision);
+            $summaries{$kind} = $results->summary($file, $revision, $kind);
+        }
         $result_states{$kind} = $results->build_status($results->location($scan->{id}, $kind));
     }
     $controller->stash(
@@ -297,6 +303,7 @@ sub _show_scan {
         artifacts => $artifacts,
         versions => \%versions,
         result_states => \%result_states,
+        summaries => \%summaries,
     );
     $controller->render(template => 'scan');
 }
@@ -430,6 +437,8 @@ sub _result_build_status {
         if ($file) {
             $response->{url} =
                 "/scans/$id/results/$kind?version=" . $results->version($file, $revision);
+            my $summary = $results->summary($file, $revision, $kind);
+            $response->{summary} = $summary if $summary;
         }
         else {
             $response->{state} = 'failed';

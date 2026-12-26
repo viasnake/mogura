@@ -9,16 +9,30 @@
     <script src="/mogura.js" defer></script>
     <script src="/results.js" defer></script>
 </head>
-<body class="bg-slate-50 font-sans text-sm leading-6 text-slate-900 scheme-light [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-blue-600">
+<body class="min-h-screen bg-slate-50 font-sans text-sm leading-6 text-slate-900 antialiased scheme-light [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-blue-600">
     % my $path = url_for->path->to_string;
-    <header class="border-b border-slate-200 bg-white">
-        <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-8 gap-y-2 px-4 py-3 sm:px-6">
-            <span class="text-base font-semibold tracking-tight">Mogura</span>
-            <nav class="flex gap-1" aria-label="<%= l('main_navigation') %>">
-                <a class="rounded-md px-3 py-2 font-medium text-slate-600 hover:bg-slate-100 aria-[current=true]:bg-blue-50 aria-[current=true]:text-blue-700" href="/" aria-current="<%= $path eq '/' ? 'true' : 'false' %>"><%= l('scan') %></a>
-                <a class="rounded-md px-3 py-2 font-medium text-slate-600 hover:bg-slate-100 aria-[current=true]:bg-blue-50 aria-[current=true]:text-blue-700" href="/history" aria-current="<%= $path eq '/history' || $path =~ m{^/scans/} ? 'true' : 'false' %>"><%= l('history') %></a>
+    <header class="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-xs">
+        <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:gap-x-6 sm:px-6">
+            <a class="rounded-md py-1 text-base font-semibold tracking-tight text-slate-900 hover:text-blue-700" href="/">Mogura</a>
+            <nav class="flex items-center gap-1" aria-label="<%= l('main_navigation') %>">
+                <a class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 aria-[current=true]:bg-blue-50 aria-[current=true]:text-blue-700 sm:gap-2 sm:px-3" href="/" aria-current="<%= $path eq '/' ? 'true' : 'false' %>">
+                    <svg class="hidden size-4 shrink-0 opacity-75 sm:block" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="10" cy="10" r="6.5"/>
+                        <path d="M10 10l4-4"/>
+                        <circle cx="10" cy="10" r="1.5" fill="currentColor" stroke="none"/>
+                    </svg>
+                    <span><%= l('scan') %></span>
+                </a>
+                <a class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 aria-[current=true]:bg-blue-50 aria-[current=true]:text-blue-700 sm:gap-2 sm:px-3" href="/history" aria-current="<%= $path eq '/history' || $path =~ m{^/scans/} ? 'true' : 'false' %>">
+                    <svg class="hidden size-4 shrink-0 opacity-75 sm:block" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 10a6.5 6.5 0 1 0 1.9-4.6L3.5 7.25"/>
+                        <path d="M3.5 3.75v3.5h3.5"/>
+                        <path d="M10 6.5v3.75l2.5 1.5"/>
+                    </svg>
+                    <span><%= l('history') %></span>
+                </a>
             </nav>
-            <form class="ml-auto" method="get" action="<%= $path %>" data-language-form>
+            <form class="ml-auto flex items-center gap-2" method="get" action="<%= $path %>" data-language-form>
                 % my $query = url_with->query->clone;
                 % $query->remove('lang');
                 % my @parameters = @{$query->pairs};
@@ -27,15 +41,15 @@
                 <input type="hidden" name="<%= $name %>" value="<%= $value %>">
                 % }
                 <label class="sr-only" for="language"><%= l('language') %></label>
-                <select class="cursor-pointer rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-700" id="language" name="lang" data-language-select>
+                <select class="cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-white" id="language" name="lang" data-language-select>
                 % for my $language (qw(en ja)) {
                     <option value="<%= $language %>" lang="<%= $language %>" <%= locale eq $language ? 'selected' : '' %>><%= $language eq 'ja' ? '日本語' : 'English' %></option>
                 % }
                 </select>
-                <noscript><button class="ml-2 cursor-pointer rounded-md border border-slate-300 px-3 py-2" type="submit"><%= l('save') %></button></noscript>
+                <noscript><button class="mogura-btn mogura-btn-secondary mogura-btn-sm" type="submit"><%= l('save') %></button></noscript>
             </form>
         </div>
     </header>
-    <main class="mx-auto max-w-7xl px-4 py-8 sm:px-6"><%= content %></main>
+    <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8"><%= content %></main>
 </body>
 </html>
