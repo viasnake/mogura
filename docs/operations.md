@@ -110,6 +110,8 @@ sources:
 
 Use a unique name and an absolute path without symlinks, dot components or a trailing slash. Root must own the directory and its ancestors and deny group and other writes. Keep scanner state, runtime files and credentials outside the tree. Use a stable, read-only snapshot for consistent results. Check that any expected external mounts are present before submitting a scan. The scanner checks the directory identity before and after cataloging. The web interface can select configured sources but cannot supply a path.
 
+The server accepts up to 2 MiB of JSON per authenticated inventory. Upgrade the server first if an inventory exceeds the previous 256 KiB request limit. If a snapshot exceeds 2 MiB, the scanner reports the error, withdraws its targets and continues to receive cancellations. Reduce the number of directory sources or attached disks to resume queued scans.
+
 ## Syft and Grype
 
 Install the build for the scanner's CPU architecture. The same binaries inspect guest files for other architectures.
@@ -143,6 +145,8 @@ Install the build for the scanner's CPU architecture. The same binaries inspect 
 ## Capacity and recovery
 
 The scanner divides spool space between output files and scan slots. It starts fewer scans when space is tight. Each slot reserves space for five files, with a minimum of 64 KiB per file. A tool that reaches its per-file limit fails that step. Provision the server separately for retained artifacts, incoming uploads and search indexes.
+
+Output already written counts toward its reservation. Undelivered files continue to use spool space after the scan ends. If the log fills, check the scan record for the failed phase and cause. The scanner replaces NUL bytes with `?` in uploaded logs and records a warning when this happens.
 
 Allow additional space for each slot's Grype database and temporary update files. After releasing the disk, the scanner runs `grype db update` outside the spool file limit. If an update fails, the scan records a warning and attempts matching with the cached database. Grype must still validate its age and hash. Without a valid database the scan retains the SBOM and reports a partial result.
 

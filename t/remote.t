@@ -42,6 +42,20 @@ for my $name (sort keys %auth) {
     $t->post_ok('/api/inventory' => $auth{$name} => json => $snapshot)->status_is(200);
 }
 $t->get_ok('/api/jobs')->status_is(401);
+
+subtest 'Only a fresh inventory can expire a missing target' => sub {
+    my ($job, $run) = (random_id(), random_id());
+    is($store->submit($job, 'alpha', $token, [], ''), 202, 'Queue an existing target');
+    $store->db->do("UPDATE scanners SET seen=0 WHERE id='alpha'");
+    $t->get_ok('/api/jobs' => $auth{alpha})->status_is(200)->json_is('/job', undef);
+    $t->post_ok("/api/jobs/$job/$run/claim" => $auth{alpha} => json => {})->status_is(409);
+    is($store->get($job)->{status}, 'queued', 'Stale inventory keeps the job queued');
+    $t->post_ok('/api/inventory' => $auth{alpha} => json => {disks => []})->status_is(200);
+    $t->post_ok("/api/jobs/$job/$run/claim" => $auth{alpha} => json => {})->status_is(410);
+    is($store->get($job)->{status}, 'failed', 'A confirmed removal expires the job');
+    $t->post_ok('/api/inventory' => $auth{alpha} => json => $snapshot)->status_is(200);
+};
+
 my ($id, $other, $run) = map { random_id() } 1 .. 3;
 is($store->submit($id, 'alpha', $token, [], ''), 202, 'Job submitted to alpha');
 is($store->submit($other, 'beta', $token, [], ''), 202, 'Same disk token on a different scanner');

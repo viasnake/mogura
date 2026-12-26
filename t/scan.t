@@ -132,6 +132,10 @@ use Mogura::Scanner::Scan;
         if ($arguments->[0] =~ /syft$/) {
             $self->arguments($arguments);
             push @{$self->events}, 'syft';
+            if (($self->failure // '') eq 'full-log') {
+                truncate $options{log}, $options{file_limit} or die $!;
+                die "Syft output failed\n";
+            }
             die 'Syft failed' if ($self->failure // '') eq 'syft';
             kill 'TERM', $$ if ($self->failure // '') eq 'stop';
             $self->_write_sboms($arguments);
@@ -239,6 +243,26 @@ subtest 'Metadata and log limits apply to encoded bytes' => sub {
     eval { $store->log($id, chr(0x3042) x 30) };
     like($@, qr/Spool file limit/, 'Include existing bytes in the log limit');
     is($log->slurp, $before, 'No partial line appended');
+};
+
+subtest 'A full log cannot mask the original failure or the cleanup result' => sub {
+    my ($scan, $store) = scan_case('full-log');
+    my $saved = $store->get($scan->{id});
+    is($saved->{status}, 'failed', 'Record a terminal status');
+    is($saved->{failed_phase}, 'sbom', 'Preserve the original phase');
+    is($saved->{error}, "Syft output failed\n", 'Preserve the cause');
+    is($saved->{cleanup_status}, 'unmounted', 'Cleanup still succeeds');
+    like(join(' ', @{$saved->{warnings}}), qr/append failure to scan log/, 'Report the log limit');
+
+    $store->file_limit(65536);
+    $scan->{error} .= 'x' x 80000;
+    Mogura::Scanner::Scan->new(store => $store)->save_finished($scan);
+    $saved = $store->get($scan->{id});
+    like($saved->{error}, qr/^Syft output failed/, 'Bound the cause to fit a small slot');
+    like($saved->{warnings}[-1], qr/could not save full diagnostics/, 'Report missing diagnostics');
+    $store->artifact($scan->{id}, 'log')->spurt(('x' x 65533) . "\nWARNING: last line");
+    Mogura::Scanner::Scan->new(store => $store)->_append_log_warnings($saved);
+    is($saved->{warnings}[-1], 'WARNING: last line', 'Read a warning split across two chunks');
 };
 
 # Reject unsafe targets and verify cleanup at every failure boundary.

@@ -25,6 +25,10 @@ subtest 'Scanner configuration' => sub {
     my $class = 'Mogura::Scanner::Config';
     my %connection = (server => 'https://scanner.example', 'token-file' => '/etc/mogura/token');
     my $cfg = $class->from_options(\%connection);
+    my $normalized = $class->from_options({%connection, runtime => '/run//scanner/'});
+    is($normalized->runtime, '/run/scanner', 'Persist a canonical runtime path');
+    ok($normalized->matches_runtime('/run//scanner/'), 'Recognize earlier execution records');
+    ok(!$normalized->matches_runtime('/run/other/../scanner'), 'Reject dot components in records');
     is_deeply(
         [$cfg->jobs, $cfg->command_timeout, $cfg->upload_timeout, $cfg->exclude_paths],
         [2, 3600, 300, []],

@@ -17,7 +17,7 @@ use Mogura::Protocol qw(random_id);
 
     package FixtureDisk;
     use Mojo::Base -base;
-    sub mount_table { [] }
+    has mount_table => sub { [] };
 
     sub inventory {
         return {
@@ -39,9 +39,10 @@ use Mogura::Protocol qw(random_id);
 
     package CapacityCommand;
     use Mojo::Base -base;
+    has available => 9999999999;
 
     sub run {
-        return "Avail\n9999999999\n" if $_[1][0] eq '/usr/bin/df';
+        return "Avail\n" . $_[0]->available . "\n" if $_[1][0] eq '/usr/bin/df';
         die 'Unexpected external command';
     }
 
@@ -60,7 +61,8 @@ use Mogura::Protocol qw(random_id);
         for my $pair (
             ['syft', '{"source":{},"artifacts":[],"descriptor":{"name":"syft"}}'],
             ['cdx', '{"bomFormat":"CycloneDX","specVersion":"1.6"}'],
-            ['grype', '{"matches":[],"descriptor":{"name":"grype"}}']
+            ['grype', '{"matches":[],"descriptor":{"name":"grype"}}'],
+            ['log', ('x' x 131071) . "\0\0tail\n"]
             )
         {
             $self->store->directory($request->{id})
@@ -76,12 +78,14 @@ use Mogura::Protocol qw(random_id);
     package FaultyClient;
     use Mojo::Base 'Mogura::Scanner::Client';
     has 'lose_claim';
+    has 'lose_inventory';
     has 'fail_upload';
 
     sub request {
         my ($self, $method, $route, @args) = @_;
         die 'offline' if $self->fail_upload && $method eq 'PUT';
         my $reply = $self->SUPER::request($method, $route, @args);
+        die 'inventory response lost' if $self->lose_inventory && $route eq '/inventory';
         if ($self->lose_claim && $route =~ m{/claim$}) { $self->lose_claim(0); die 'response lost' }
         return $reply;
     }
@@ -250,6 +254,12 @@ ok(
     ),
     'Recovery finishes delivery without replaying the interrupted scan'
 );
+is(
+    $store->artifact($a, 'log')->slurp,
+    ('x' x 131071) . "??tail\n",
+    'Hash and transfer the same text across a log chunk boundary'
+);
+like(join(' ', @{$store->get($a)->{warnings}}), qr/NUL bytes/, 'Report the log conversion');
 for my $pair (['east', $a], ['west', $b]) {
     is($root->child($pair->[0], 'starts')->slurp,
         "$pair->[1]\n", 'Exactly one start on assigned scanner');
@@ -291,10 +301,37 @@ subtest 'Browser cancellation stops only its assigned run' => sub {
     is($store->get($id)->{status}, 'cancelled', 'Retry confirms cancellation before starting');
     unlike($root->child('east/starts')->slurp, qr/\Q$id\E/, 'Cancelled claim never ran');
 };
+subtest 'Publish the end of a cleanup block before taking queued work' => sub {
+    my $id = random_id();
+    is($store->submit($id, 'east', 'c' x 64, [], ''), 202, 'Submit scan before cleanup');
+    $east->disk->mount_table([{target => $east->config->mounts . '/' . random_id()}]);
+    $east->client->lose_inventory(1);
+    eval { $east->tick };
+    like($@, qr/inventory response lost/, 'Server recorded the block without a reply');
+    $east->client->lose_inventory(0);
+    ok(!$store->offer('east'), 'Do not offer a job during cleanup');
+    ok(!$store->claim('east', $id, random_id()), 'Defer an outstanding offer');
+    is($store->get($id)->{status}, 'queued', 'Keep the job queued');
+    $east->disk->mount_table([]);
+    $east->tick;
+    is($store->get($id)->{status}, 'running', 'Start on the first poll after cleanup');
+    ok(until_true(sub { $east->tick; $store->get($id)->{status} eq 'completed' }),
+        'Deliver the queued job');
+};
+
 my $crashed = {id => random_id(), token => 'c' x 64};
-my $mount = $west->config->mounts . "/$crashed->{id}";
-my $recovered = $west->_recover($crashed, [$mount]);
+my $runtime = $west->config->runtime;
+$west->config->runtime("$runtime//");
+ok($west->config->matches_runtime($runtime), 'Equivalent runtime spellings match old intents');
+ok(!$west->config->matches_runtime("$runtime-new"), 'A different runtime still blocks recovery');
+my $mount = path($west->config->mounts, $crashed->{id})->to_string;
+$west->disk->mount_table([map { {target => $_} } $mount, "$mount/var", "$runtime/mounts-other"]);
+is_deeply($west->managed_mounts, [$mount, "$mount/var"], 'Match normalized root and child mounts');
+my $recovered = $west->_recover($crashed, $west->managed_mounts);
 is($recovered->{cleanup_status}, 'needs_cleanup', 'Residual mount blocks detach after restart');
+is($west->_recover($crashed, ["$mount/var"])->{cleanup_status},
+    'needs_cleanup', 'A remaining child mount alone still blocks detach');
+$west->disk->mount_table([]);
 {
     my $child_lock = $west->scan->_acquire_lock("scan-$crashed->{id}");
     is($west->_recover($crashed, [])->{cleanup_status},
@@ -325,6 +362,34 @@ subtest 'A small spool limits parallelism without stalling the queue' => sub {
     is($node->_capacity, 0, 'Do not start a fourth scan without another reservation');
     delete $node->active->{2};
     is($node->_capacity, $limit, 'A released reservation can be reused');
+};
+
+subtest 'Only unwritten active output consumes additional reservations' => sub {
+    my $cfg =
+        Mogura::Scanner::Config->new(state => "$root/budget", jobs => 2, spool_limit => 1048576);
+    my $node = Mogura::Scanner->new(config => $cfg);
+    my $df = CapacityCommand->new;
+    $node->scan->command($df);
+    my $id = random_id();
+    my $dir = $node->spool->directory($id)->make_path;
+    my $limit = $node->_capacity;
+    $node->active->{$id} = {slot => 1, limit => $limit};
+    $dir->child($_)->spurt('x' x 102400) for qw(sbom.syft.json sbom.cdx.json.part);
+    my $available = int(($cfg->spool_limit - 5 * $limit) / 5);
+    is($node->_capacity, $available, 'A second slot fits while the first is writing');
+    $df->available(16 * 1024**2 + $cfg->spool_limit - 204800);
+    $cfg->spool_limit(8 * 1024**2);
+    is($node->_capacity, $available, 'The same rule applies to free filesystem space');
+    $df->available(9999999999);
+    $cfg->spool_limit(1048576);
+    $dir->child('extra')->spurt('x' x 200000);
+    is($node->_capacity, 0, 'Charge unreserved files in active directories');
+    delete $node->active->{$id};
+    is(
+        $node->_capacity,
+        int((1048576 - 404800) / 5),
+        'Charge undelivered files after the worker exits'
+    );
 };
 
 subtest 'Refresh inventory when a scan releases its disk' => sub {

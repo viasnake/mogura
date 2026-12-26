@@ -35,6 +35,16 @@ eval { $command->run([$^X, '-e', 'exit 7']) };
 like($@, qr/Command failed/, 'Nonzero exit is preserved as failure');
 
 # Machine-readable stdout must not be contaminated by tool diagnostics.
+is($command->run([$^X, '-e', 'print STDERR "warning\n" x 32768; print q({"report":[]})']),
+    '{"report":[]}', 'A diagnostic larger than a pipe cannot block or corrupt a JSON result');
+eval { $command->run([$^X, '-e', 'print STDERR "volume unavailable\n"; exit 2']) };
+like($@, qr/volume unavailable/, 'Preserve stderr on failure');
+eval {
+    $command->run(
+        [$^X, '-e', 'for (1..129) { print STDOUT "a" x 65536; print STDERR "b" x 65536 }']);
+};
+like($@, qr/exceeds 16 MiB/, 'Limit the two streams together');
+
 my $output = "$dir/result.json.part";
 $command->run(
     [$^X, '-e', 'print q({"matches":[]}); print STDERR q(warning)'],

@@ -116,14 +116,30 @@ sub inventory_ttl {
     );
 }
 
-sub selectable {
-    my ($self, $scanner, $token) = @_;
+sub _current_inventory {
+    my ($self, $scanner) = @_;
     my ($json, $seen) = $self->db->selectrow_array(
         'SELECT inventory,seen FROM scanners WHERE id=? AND digest IS NOT NULL',
         undef, $scanner);
     return unless $json && _remaining_time($seen);
     my $inv = from_json($json);
     return if @{$inv->{blocked} // []};
+    return
+        if @{$inv->{errors} // []}
+        && !$inv->{host}
+        && !@{$inv->{directories} // []}
+        && !@{$inv->{disks}};
+    return $inv;
+}
+
+sub selectable {
+    my ($self, $scanner, $token) = @_;
+    my $inv = $self->_current_inventory($scanner) or return;
+    return _selectable($inv, $token);
+}
+
+sub _selectable {
+    my ($inv, $token) = @_;
     my @matches = grep { $_ && $_->{selectable} && ($_->{token} // '') eq $token }
         ($inv->{host}, @{$inv->{directories} // []}, map { @{$_->{targets}} } @{$inv->{disks}});
     return unless @matches == 1;
@@ -268,6 +284,7 @@ sub offer {
     while (my $row = $queue->fetchrow_arrayref) {
         my $key = _attachment(from_json($row->[2]));
         next if defined $key && ($busy //= $self->_busy_attachments($scanner))->{$key};
+        return unless $self->_current_inventory($scanner);
         return {id => $row->[0], token => $row->[1]};
     }
     return;
@@ -291,7 +308,10 @@ sub claim {
             return 'expired' if $row->{finished};
             my $key = _attachment(from_json($row->{target}));
             return if defined $key && $self->_busy_attachments($scanner)->{$key};
-            unless ($self->selectable($scanner, $row->{token})) {
+
+            # A cleanup block or a missing heartbeat is only a temporary hold.
+            my $inv = $self->_current_inventory($scanner) or return;
+            unless (_selectable($inv, $row->{token})) {
                 $db->do(
                     q{UPDATE jobs SET finished=1,record=json_set(record,'$.status','failed','$.phase','finished','$.error','Target no longer available','$.cleanup_status','not_needed') WHERE id=?},
                     undef, $id
