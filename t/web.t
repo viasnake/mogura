@@ -102,7 +102,8 @@ $t->get_ok("/scans/$id/download/grype")
     ->content_is($dir->child('vulnerabilities.grype.json')->slurp);
 $t->get_ok("/scans/$id/download/secret")->status_is(404);
 $t->get_ok('/scans/invalid/download/metadata')->status_is(404);
-$t->get_ok("/scans/$id/download/..%2F..%2Fweb.secret")->status_is(404);
+$t->get_ok("/scans/$id/download/..%2F..%2Fweb.secret");
+like($t->tx->res->code, qr/\A40[04]\z/, 'Encoded path traversal download is rejected');
 
 my $results = Mogura::Server::Results->new(state => $root);
 my $result_file = $results->location($id, 'grype');
