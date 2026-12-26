@@ -180,5 +180,17 @@
   "inspect_mounts": "Check the mount on the scanner.",
   "can_disconnect": "Safe to disconnect",
   "transferring": "Receiving results",
-  "artifacts_received": "Received {count} of 3 result files"
+  "artifacts_received": "Received {count} of 3 result files",
+  "breadcrumb": "Breadcrumb",
+  "downloads": "Downloads",
+  "results": "Results",
+  "severity_summary": "Severity summary",
+  "back_to_scan": "Go to scan",
+  "back_to_history": "View history",
+  "browser_cache": "Browser cache",
+  "selected_target": "Selected target",
+  "no_target_selected": "Select a disk or volume",
+  "scan_options": "Scan options",
+  "filter_by_severity": "Filter by {severity}",
+  "view_details": "Details"
 }

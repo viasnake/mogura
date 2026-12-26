@@ -180,5 +180,17 @@
   "inspect_mounts": "Scanner 上でマウント状態を確認してください。",
   "can_disconnect": "取り外し可能",
   "transferring": "成果物を受信中",
-  "artifacts_received": "成果物を {count} / 3 件受領"
+  "artifacts_received": "成果物を {count} / 3 件受領",
+  "breadcrumb": "パンくずリスト",
+  "downloads": "ダウンロード",
+  "results": "結果",
+  "severity_summary": "深刻度サマリー",
+  "back_to_scan": "スキャンへ戻る",
+  "back_to_history": "履歴を見る",
+  "browser_cache": "ブラウザーキャッシュ",
+  "selected_target": "選択中の対象",
+  "no_target_selected": "ディスクを選択してください",
+  "scan_options": "スキャン設定",
+  "filter_by_severity": "{severity} で絞り込む",
+  "view_details": "詳細"
 }

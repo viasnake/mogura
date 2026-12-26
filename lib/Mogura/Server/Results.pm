@@ -68,6 +68,28 @@ sub ready {
     } || 0;
 }
 
+sub summary {
+    my ($self, $file, $revision, $kind) = @_;
+    return unless defined $file && -f $file;
+    return eval {
+        my $db = $self->connect($file, 1);
+        my ($saved, $total) = $db->selectrow_array('SELECT revision, total FROM metadata');
+        return unless defined($saved) && $saved eq $revision;
+        my $result = {total => 0 + ($total // 0)};
+        if (($kind // '') eq 'grype') {
+            my %counts = map { $_ => 0 } qw(Critical High Medium Low Negligible Unknown);
+            my $rows = $db->selectall_arrayref('SELECT c3, COUNT(*) FROM rows GROUP BY c3');
+            for my $row (@$rows) {
+                my $severity =
+                    defined($row->[0]) && exists $counts{$row->[0]} ? $row->[0] : 'Unknown';
+                $counts{$severity} += 0 + $row->[1];
+            }
+            $result->{severities} = \%counts;
+        }
+        return $result;
+    };
+}
+
 sub text {
     my ($value) = @_;
     return defined($value) && !ref($value) ? "$value" : '';

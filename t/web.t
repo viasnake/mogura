@@ -124,8 +124,16 @@ sub finish_result_jobs {
     ok(!keys %{$app->{result_jobs} // {}}, 'Result build finishes');
 }
 finish_result_jobs();
-$t->get_ok($status_url)->status_is(200)->json_is('/state', 'ready');
+$t->get_ok($status_url)
+    ->status_is(200)
+    ->json_is('/state', 'ready')
+    ->json_is('/summary/total', 1)
+    ->json_is('/summary/severities/High', 1);
 my $result_url = $t->tx->res->json->{url};
+$t->get_ok("/scans/$id")
+    ->status_is(200)
+    ->text_is('[data-tab-count="matches"]', '1')
+    ->text_is('[data-severity-count="High"]', '1');
 $t->get_ok($result_url)
     ->status_is(200)
     ->json_is('/total', 1)
