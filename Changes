@@ -1,6 +1,9 @@
 Revision history for Mogura
 
-Unreleased
+0.03
+    - Refresh the web UI layout with a two-column scan workspace, severity summary filters, tabbed results, and status, mount and disk-removal badges.
+    - Show full finding details in a dialog on narrow viewports and mark unavailable disks as unselectable.
+    - Accept 400 or 404 for encoded path traversal in web tests on Mojolicious 9.56 and later.
     - Keep residual mounts visible across restarts and resume queued scans after cleanup.
     - Separate LVM warnings from JSON output and recognize UTF-8 directory paths.
     - Accept authenticated inventories up to 2 MiB and count active spool output once.
