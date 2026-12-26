@@ -50,7 +50,7 @@ Set `MOGURA_TEST_SYFT` to a Syft executable to exercise exclusion rules on tempo
 Install the archive in an empty prefix and start it outside the checkout. Use the version you just built.
 
 ```sh
-archive="$PWD/Mogura-0.02.tar.gz"
+archive="$PWD/Mogura-0.03.tar.gz"
 stage=$(mktemp -d)
 cd "$stage"
 env -u PERL5LIB -u PERL5OPT cpanm --local-lib-contained "$stage/prefix" "$archive"
