@@ -1,28 +1,13 @@
 Revision history for Mogura
 
 0.03
-    - Refresh the web UI layout with a two-column scan workspace, severity summary filters, tabbed results, and status, mount and disk-removal badges.
-    - Show full finding details in a dialog on narrow viewports and mark unavailable disks as unselectable.
-    - Accept 400 or 404 for encoded path traversal in web tests on Mojolicious 9.56 and later.
-    - Keep residual mounts visible across restarts and resume queued scans after cleanup.
-    - Separate LVM warnings from JSON output and recognize UTF-8 directory paths.
-    - Accept authenticated inventories up to 2 MiB and count active spool output once.
-    - Deliver logs containing NUL bytes and preserve scan failures when the log fills.
-    - Restore the latest pending search after clearing cached results.
-    - Scan named directories, single-device Btrfs and contiguous linear LVM volumes.
-    - Include separate /usr and /var volumes and display scanner capabilities.
-    - Support 64-bit Perl 5.26 and later on x86_64 and aarch64 Linux.
-    - Scan attached ext2, ext3, SquashFS and EROFS filesystems.
-    - Allow live scans when block-device discovery is incomplete.
-    - Queue partitions on the same disk until the active scan releases it.
-    - Reject malformed result rows before publishing or accepting artifacts.
-    - Refresh CPAN and frontend dependencies and the Syft and Grype examples.
-    - Exclude disks referenced through sysfs holder and slave links.
-    - Recheck disk removal in open scan pages and withdraw stale confirmations.
-    - Update the Grype database separately from size-limited scan output.
-    - Retry failed deliveries independently while keeping a single sender.
-    - Run fewer simultaneous scans when spool space is limited.
-    - Use monotonic clocks for command deadlines and scanner scheduling.
+    - Scan configured directories, ext2, ext3, SquashFS, EROFS, single-device Btrfs, linear LVM and separate /usr or /var volumes.
+    - Update the web UI with a two-column scan page, severity filters, tabbed vulnerability/package lists and a mobile detail dialog.
+    - Exclude disks referenced by sysfs holder/slave links, queue scans per disk and allow live scans when disk detection is incomplete.
+    - Keep leftover mounts visible across restarts, resume queued scans after cleanup and recheck disk removal status on open scan pages.
+    - Limit concurrent scans when spool space is low, retry failed uploads individually and run Grype DB updates separately.
+    - Raise the inventory size limit to 2 MiB and fix UTF-8 directory paths, NUL bytes in logs and search recovery after clearing cache.
+    - Support Perl 5.26+, validate result rows before indexing and update CPAN and frontend dependencies.
 
 0.02
     - Require 64-bit Perl on x86_64 or aarch64 Linux for both the server and scanner.
