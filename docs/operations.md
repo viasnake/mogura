@@ -52,13 +52,13 @@ Use a dedicated Linux VM with automount disabled. Attach only independent copies
 On Debian or Ubuntu, install the build tools and system utilities with APT.
 
 ```sh
-sudo apt install perl cpanminus build-essential libssl-dev curl ca-certificates util-linux mount coreutils
+sudo apt install perl cpanminus build-essential libssl-dev zlib1g-dev curl ca-certificates util-linux mount coreutils
 ```
 
 On Fedora, use DNF.
 
 ```sh
-sudo dnf install perl-core perl-App-cpanminus gcc make openssl-devel curl ca-certificates util-linux util-linux-core coreutils
+sudo dnf install perl-core perl-App-cpanminus gcc make openssl-devel zlib-devel curl ca-certificates util-linux util-linux-core coreutils
 ```
 
 Install the scanner and token.
@@ -66,7 +66,7 @@ Install the scanner and token.
 ```sh
 sudo install -d -m 0755 -o root -g root /opt/mogura-perl /etc/mogura
 sudo install -m 0600 -o root -g root ./lab-a.token /etc/mogura/scanner-token
-sudo /usr/bin/cpanm --local-lib-contained /opt/mogura-perl --exclude-vendor ./Mogura-0.03.tar.gz
+sudo /usr/bin/cpanm --mirror https://cpan.metacpan.org --mirror-only --local-lib-contained /opt/mogura-perl --exclude-vendor ./Mogura-0.03.tar.gz
 ```
 
 Install from a trusted archive. Use the system Perl and a dedicated root-owned prefix whose ancestors, modules, native libraries and executables deny group and other writes. Keep the prefix free of symlinks. Install the tools below, then copy and edit the bundled example. With this prefix, it is installed alongside the scanner modules.
@@ -127,7 +127,7 @@ Install the build for the scanner's CPU architecture. The same binaries inspect 
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   cd "$work"
-  for release in syft:1.57.2 grype:0.122.1; do
+  for release in syft:1.58.0 grype:0.124.0; do
     tool=${release%:*}
     version=${release#*:}
     base="https://github.com/anchore/$tool/releases/download/v$version"
