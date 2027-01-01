@@ -1,5 +1,19 @@
 # carton snapshot format: version 1.0
 DISTRIBUTIONS
+  CPAN-Meta-YAML-0.022
+    pathname: E/ET/ETHER/CPAN-Meta-YAML-0.022.tar.gz
+    provides:
+      CPAN::Meta::YAML 0.022
+    requirements:
+      B 0
+      Carp 0
+      Exporter 0
+      ExtUtils::MakeMaker 6.17
+      Fcntl 0
+      Scalar::Util 0
+      perl 5.008001
+      strict 0
+      warnings 0
   Constant-Generate-0.17
     pathname: M/MN/MNUNBERG/Constant-Generate-0.17.tar.gz
     provides:
@@ -12,12 +26,12 @@ DISTRIBUTIONS
       Scalar::Util 1.2
       Test::More 0
       constant 1.17
-  Cpanel-JSON-XS-4.84
-    pathname: R/RU/RURBAN/Cpanel-JSON-XS-4.84.tar.gz
+  Cpanel-JSON-XS-4.87
+    pathname: R/RU/RURBAN/Cpanel-JSON-XS-4.87.tar.gz
     provides:
-      Cpanel::JSON::XS 4.84
-      Cpanel::JSON::XS::Boolean 4.84
-      Cpanel::JSON::XS::Type 4.84
+      Cpanel::JSON::XS 4.87
+      Cpanel::JSON::XS::Boolean 4.87
+      Cpanel::JSON::XS::Type 4.87
     requirements:
       Carp 0
       Config 0
@@ -29,14 +43,14 @@ DISTRIBUTIONS
       overload 0
       strict 0
       warnings 0
-  DBD-SQLite-1.78
-    pathname: I/IS/ISHIGAKI/DBD-SQLite-1.78.tar.gz
+  DBD-SQLite-1.79
+    pathname: I/IS/ISHIGAKI/DBD-SQLite-1.79.tar.gz
     provides:
-      DBD::SQLite 1.78
+      DBD::SQLite 1.79
       DBD::SQLite::Constants undef
       DBD::SQLite::GetInfo undef
-      DBD::SQLite::VirtualTable 1.78
-      DBD::SQLite::VirtualTable::Cursor 1.78
+      DBD::SQLite::VirtualTable 1.79
+      DBD::SQLite::VirtualTable::Cursor 1.79
       DBD::SQLite::VirtualTable::FileContent undef
       DBD::SQLite::VirtualTable::FileContent::Cursor undef
       DBD::SQLite::VirtualTable::PerlData undef
@@ -100,18 +114,28 @@ DISTRIBUTIONS
       Module::Load 0.22
       Test::Simple 0.96
       perl 5.012000
-  IO-Socket-SSL-2.099
-    pathname: S/SU/SULLR/IO-Socket-SSL-2.099.tar.gz
+  File-Path-2.24
+    pathname: J/JK/JKEENAN/File-Path-2.24.tar.gz
     provides:
-      IO::Socket::SSL 2.099
+      File::Path 2.24
+    requirements:
+      Cwd 0
+      Exporter 0
+      ExtUtils::MakeMaker 0
+      File::Basename 0
+      File::Spec 0
+  IO-Socket-SSL-2.100
+    pathname: S/SU/SULLR/IO-Socket-SSL-2.100.tar.gz
+    provides:
+      IO::Socket::SSL 2.100
       IO::Socket::SSL::Intercept 2.056
-      IO::Socket::SSL::OCSP_Cache 2.099
-      IO::Socket::SSL::OCSP_Resolver 2.099
+      IO::Socket::SSL::OCSP_Cache 2.100
+      IO::Socket::SSL::OCSP_Resolver 2.100
       IO::Socket::SSL::PublicSuffix undef
-      IO::Socket::SSL::SSL_Context 2.099
-      IO::Socket::SSL::SSL_HANDLE 2.099
-      IO::Socket::SSL::Session_Cache 2.099
-      IO::Socket::SSL::Trace 2.099
+      IO::Socket::SSL::SSL_Context 2.100
+      IO::Socket::SSL::SSL_HANDLE 2.100
+      IO::Socket::SSL::Session_Cache 2.100
+      IO::Socket::SSL::Trace 2.100
       IO::Socket::SSL::Utils 2.015
     requirements:
       ExtUtils::MakeMaker 0
@@ -128,8 +152,15 @@ DISTRIBUTIONS
       Constant::Generate 0.16
       ExtUtils::MakeMaker 0
       Test::More 0
-  Mojolicious-9.55
-    pathname: S/SR/SRI/Mojolicious-9.55.tar.gz
+  Module-Load-0.40
+    pathname: B/BI/BINGOS/Module-Load-0.40.tar.gz
+    provides:
+      Module::Load 0.40
+    requirements:
+      ExtUtils::MakeMaker 0
+      Test::More 0.94
+  Mojolicious-9.57
+    pathname: S/SR/SRI/Mojolicious-9.57.tar.gz
     provides:
       Mojo undef
       Mojo::Asset undef
@@ -199,7 +230,7 @@ DISTRIBUTIONS
       Mojo::UserAgent::Transactor undef
       Mojo::Util undef
       Mojo::WebSocket undef
-      Mojolicious 9.55
+      Mojolicious 9.57
       Mojolicious::Command undef
       Mojolicious::Command::Author::cpanify undef
       Mojolicious::Command::Author::generate undef
@@ -248,11 +279,11 @@ DISTRIBUTIONS
       IO::Socket::IP 0.37
       Sub::Util 1.41
       perl 5.016
-  Net-SSLeay-1.96
-    pathname: C/CH/CHRISN/Net-SSLeay-1.96.tar.gz
+  Net-SSLeay-2.00
+    pathname: C/CH/CHRISN/Net-SSLeay-2.00.tar.gz
     provides:
-      Net::SSLeay 1.96
-      Net::SSLeay::Handle 1.96
+      Net::SSLeay 2.00
+      Net::SSLeay::Handle 2.00
     requirements:
       English 0
       ExtUtils::MakeMaker 0
@@ -281,6 +312,224 @@ DISTRIBUTIONS
     requirements:
       ExtUtils::MakeMaker 0
       perl 5.008001
+  Test-Simple-1.302226
+    pathname: E/EX/EXODIST/Test-Simple-1.302226.tar.gz
+    provides:
+      Test2 1.302226
+      Test2::API 1.302226
+      Test2::API::Breakage 1.302226
+      Test2::API::Context 1.302226
+      Test2::API::Instance 1.302226
+      Test2::API::InterceptResult 1.302226
+      Test2::API::InterceptResult::Event 1.302226
+      Test2::API::InterceptResult::Facet 1.302226
+      Test2::API::InterceptResult::Hub 1.302226
+      Test2::API::InterceptResult::Squasher 1.302226
+      Test2::API::Stack 1.302226
+      Test2::AsyncSubtest 1.302226
+      Test2::AsyncSubtest::Event::Attach 1.302226
+      Test2::AsyncSubtest::Event::Detach 1.302226
+      Test2::AsyncSubtest::Formatter 1.302226
+      Test2::AsyncSubtest::Hub 1.302226
+      Test2::Bundle 1.302226
+      Test2::Bundle::Extended 1.302226
+      Test2::Bundle::More 1.302226
+      Test2::Bundle::Simple 1.302226
+      Test2::Compare 1.302226
+      Test2::Compare::Array 1.302226
+      Test2::Compare::Bag 1.302226
+      Test2::Compare::Base 1.302226
+      Test2::Compare::Bool 1.302226
+      Test2::Compare::Custom 1.302226
+      Test2::Compare::DeepRef 1.302226
+      Test2::Compare::Delta 1.302226
+      Test2::Compare::Event 1.302226
+      Test2::Compare::EventMeta 1.302226
+      Test2::Compare::Float 1.302226
+      Test2::Compare::Hash 1.302226
+      Test2::Compare::Isa 1.302226
+      Test2::Compare::Meta 1.302226
+      Test2::Compare::Negatable 1.302226
+      Test2::Compare::Number 1.302226
+      Test2::Compare::Object 1.302226
+      Test2::Compare::OrderedSubset 1.302226
+      Test2::Compare::Pattern 1.302226
+      Test2::Compare::Ref 1.302226
+      Test2::Compare::Regex 1.302226
+      Test2::Compare::Scalar 1.302226
+      Test2::Compare::Set 1.302226
+      Test2::Compare::String 1.302226
+      Test2::Compare::Undef 1.302226
+      Test2::Compare::Wildcard 1.302226
+      Test2::Env 1.302226
+      Test2::Event 1.302226
+      Test2::Event::Bail 1.302226
+      Test2::Event::Diag 1.302226
+      Test2::Event::Encoding 1.302226
+      Test2::Event::Exception 1.302226
+      Test2::Event::Fail 1.302226
+      Test2::Event::Generic 1.302226
+      Test2::Event::Note 1.302226
+      Test2::Event::Ok 1.302226
+      Test2::Event::Pass 1.302226
+      Test2::Event::Plan 1.302226
+      Test2::Event::Skip 1.302226
+      Test2::Event::Subtest 1.302226
+      Test2::Event::TAP::Version 1.302226
+      Test2::Event::V2 1.302226
+      Test2::Event::Waiting 1.302226
+      Test2::EventFacet 1.302226
+      Test2::EventFacet::About 1.302226
+      Test2::EventFacet::Amnesty 1.302226
+      Test2::EventFacet::Assert 1.302226
+      Test2::EventFacet::Control 1.302226
+      Test2::EventFacet::Error 1.302226
+      Test2::EventFacet::Hub 1.302226
+      Test2::EventFacet::Info 1.302226
+      Test2::EventFacet::Info::Table 1.302226
+      Test2::EventFacet::Meta 1.302226
+      Test2::EventFacet::Parent 1.302226
+      Test2::EventFacet::Plan 1.302226
+      Test2::EventFacet::Render 1.302226
+      Test2::EventFacet::Trace 1.302226
+      Test2::Formatter 1.302226
+      Test2::Formatter::TAP 1.302226
+      Test2::Handle 1.302226
+      Test2::Hub 1.302226
+      Test2::Hub::Interceptor 1.302226
+      Test2::Hub::Interceptor::Terminator 1.302226
+      Test2::Hub::Subtest 1.302226
+      Test2::IPC 1.302226
+      Test2::IPC::Driver 1.302226
+      Test2::IPC::Driver::Files 1.302226
+      Test2::Manual 1.302226
+      Test2::Manual::Anatomy 1.302226
+      Test2::Manual::Anatomy::API 1.302226
+      Test2::Manual::Anatomy::Context 1.302226
+      Test2::Manual::Anatomy::EndToEnd 1.302226
+      Test2::Manual::Anatomy::Event 1.302226
+      Test2::Manual::Anatomy::Hubs 1.302226
+      Test2::Manual::Anatomy::IPC 1.302226
+      Test2::Manual::Anatomy::Utilities 1.302226
+      Test2::Manual::Concurrency 1.302226
+      Test2::Manual::Contributing 1.302226
+      Test2::Manual::Testing 1.302226
+      Test2::Manual::Testing::Introduction 1.302226
+      Test2::Manual::Testing::Migrating 1.302226
+      Test2::Manual::Testing::Planning 1.302226
+      Test2::Manual::Testing::Todo 1.302226
+      Test2::Manual::Tooling 1.302226
+      Test2::Manual::Tooling::FirstTool 1.302226
+      Test2::Manual::Tooling::Formatter 1.302226
+      Test2::Manual::Tooling::Nesting 1.302226
+      Test2::Manual::Tooling::Plugin::TestExit 1.302226
+      Test2::Manual::Tooling::Plugin::TestingDone 1.302226
+      Test2::Manual::Tooling::Plugin::ToolCompletes 1.302226
+      Test2::Manual::Tooling::Plugin::ToolStarts 1.302226
+      Test2::Manual::Tooling::Subtest 1.302226
+      Test2::Manual::Tooling::TestBuilder 1.302226
+      Test2::Manual::Tooling::Testing 1.302226
+      Test2::Mock 1.302226
+      Test2::Plugin 1.302226
+      Test2::Plugin::BailOnFail 1.302226
+      Test2::Plugin::DieOnFail 1.302226
+      Test2::Plugin::ExitSummary 1.302226
+      Test2::Plugin::SRand 1.302226
+      Test2::Plugin::Times 1.302226
+      Test2::Plugin::UTF8 1.302226
+      Test2::Require 1.302226
+      Test2::Require::AuthorTesting 1.302226
+      Test2::Require::AutomatedTesting 1.302226
+      Test2::Require::EnvVar 1.302226
+      Test2::Require::ExtendedTesting 1.302226
+      Test2::Require::Fork 1.302226
+      Test2::Require::Module 1.302226
+      Test2::Require::NonInteractiveTesting 1.302226
+      Test2::Require::Perl 1.302226
+      Test2::Require::RealFork 1.302226
+      Test2::Require::ReleaseTesting 1.302226
+      Test2::Require::Threads 1.302226
+      Test2::Suite 1.302226
+      Test2::Todo 1.302226
+      Test2::Tools 1.302226
+      Test2::Tools::AsyncSubtest 1.302226
+      Test2::Tools::Basic 1.302226
+      Test2::Tools::Class 1.302226
+      Test2::Tools::ClassicCompare 1.302226
+      Test2::Tools::Compare 1.302226
+      Test2::Tools::Defer 1.302226
+      Test2::Tools::Encoding 1.302226
+      Test2::Tools::Event 1.302226
+      Test2::Tools::Exception 1.302226
+      Test2::Tools::Exports 1.302226
+      Test2::Tools::GenTemp 1.302226
+      Test2::Tools::Grab 1.302226
+      Test2::Tools::Mock 1.302226
+      Test2::Tools::Ref 1.302226
+      Test2::Tools::Refcount 1.302226
+      Test2::Tools::Spec 1.302226
+      Test2::Tools::Subtest 1.302226
+      Test2::Tools::Target 1.302226
+      Test2::Tools::Tester 1.302226
+      Test2::Tools::Tiny 1.302226
+      Test2::Tools::Warnings 1.302226
+      Test2::Util 1.302226
+      Test2::Util::ExternalMeta 1.302226
+      Test2::Util::Facets2Legacy 1.302226
+      Test2::Util::Grabber 1.302226
+      Test2::Util::Guard 1.302226
+      Test2::Util::HashBase 1.302226
+      Test2::Util::Importer 1.302226
+      Test2::Util::Ref 1.302226
+      Test2::Util::Sig 1.302226
+      Test2::Util::Stash 1.302226
+      Test2::Util::Sub 1.302226
+      Test2::Util::Table 1.302226
+      Test2::Util::Table::Cell 1.302226
+      Test2::Util::Table::LineBreak 1.302226
+      Test2::Util::Term 1.302226
+      Test2::Util::Times 1.302226
+      Test2::Util::Trace 1.302226
+      Test2::V0 1.302226
+      Test2::V1 1.302226
+      Test2::V1::Base 1.302226
+      Test2::V1::Handle 1.302226
+      Test2::Workflow 1.302226
+      Test2::Workflow::BlockBase 1.302226
+      Test2::Workflow::Build 1.302226
+      Test2::Workflow::Runner 1.302226
+      Test2::Workflow::Task 1.302226
+      Test2::Workflow::Task::Action 1.302226
+      Test2::Workflow::Task::Group 1.302226
+      Test::Builder 1.302226
+      Test::Builder::Formatter 1.302226
+      Test::Builder::Module 1.302226
+      Test::Builder::Tester 1.302226
+      Test::Builder::Tester::Color 1.302226
+      Test::Builder::Tester::Tie 1.302226
+      Test::Builder::TodoDiag 1.302226
+      Test::More 1.302226
+      Test::Simple 1.302226
+      Test::Tester 1.302226
+      Test::Tester::Capture 1.302226
+      Test::Tester::CaptureRunner 1.302226
+      Test::Tester::Delegate 1.302226
+      Test::use::ok 1.302226
+      ok 1.302226
+    requirements:
+      B 0
+      Data::Dumper 0
+      Exporter 0
+      ExtUtils::MakeMaker 0
+      File::Spec 0
+      File::Temp 0
+      Scalar::Util 1.13
+      Storable 0
+      Term::Table 0.013
+      Time::HiRes 0
+      overload 0
+      perl 5.006002
+      utf8 0
   YAML-PP-v0.43.0
     pathname: T/TI/TINITA/YAML-PP-v0.43.0.tar.gz
     provides:

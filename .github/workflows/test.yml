@@ -28,7 +28,7 @@ jobs:
         if: matrix.perl == 'system'
         run: |
           sudo apt-get update
-          sudo apt-get install -y cpanminus libssl-dev
+          sudo apt-get install -y cpanminus libssl-dev zlib1g-dev
       - name: Install dependencies
         env:
           NO_NETWORK_TESTING: '1'
