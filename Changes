@@ -1,5 +1,10 @@
 Revision history for Mogura
 
+0.04
+    - Require Mojolicious 9.57, IO::Socket::SSL 2.100 and Net::SSLeay 2.00 for HTTP and TLS security fixes.
+    - Require patched versions of File::Path, Module::Load and CPAN::Meta::YAML even when Perl bundles older copies.
+    - Update the SQLite driver and JSON decoder while retaining support for Perl 5.26 and later.
+
 0.03
     - Scan configured directories, ext2, ext3, SquashFS, EROFS, single-device Btrfs, linear LVM and separate /usr or /var volumes.
     - Update the web UI with a two-column scan page, severity filters, tabbed vulnerability/package lists and a mobile detail dialog.
