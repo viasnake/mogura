@@ -34,5 +34,8 @@ done
 """
 
 [tasks."deps:update"]
-description = "Resolve cpanfile changes and update cpanfile.snapshot for review"
-run = "perl -I '{{config_root}}/.tools/carton/lib/perl5' '{{config_root}}/.tools/carton/bin/carton' install"
+description = "Resolve cpanfile changes and refresh dependencies in cpanfile.snapshot"
+run = [
+    "perl -I '{{config_root}}/.tools/carton/lib/perl5' '{{config_root}}/.tools/carton/bin/carton' install",
+    "perl -I '{{config_root}}/.tools/carton/lib/perl5' '{{config_root}}/.tools/carton/bin/carton' update",
+]

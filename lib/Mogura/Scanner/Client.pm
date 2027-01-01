@@ -4,7 +4,7 @@ use Mojo::UserAgent;
 use Mojo::Asset::File;
 use Digest::SHA;
 use Fcntl qw(O_RDONLY O_NOFOLLOW);
-use IO::Socket::SSL 2.009;
+use IO::Socket::SSL 2.100;
 
 {
 

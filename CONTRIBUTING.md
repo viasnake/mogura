@@ -6,7 +6,7 @@ For a pull request, describe the problem, the change, and its impact. Include th
 
 ## Develop
 
-Run from the repository root on x86_64 or aarch64 Linux with 64-bit Perl 5.26 or later, mise, a C toolchain, make and OpenSSL development headers installed.
+Run from the repository root on x86_64 or aarch64 Linux with 64-bit Perl 5.26 or later, mise, a C toolchain, make and development packages for OpenSSL and zlib installed.
 The development interpreter and Carton snapshot pin the build environment. The versions in `Makefile.PL` and `cpanfile` are minimum requirements.
 `Makefile.PL` stops on unsupported platforms with the `OS unsupported` diagnostic recognized by CPAN Testers as NA. Test failures on supported Linux builds are bugs to investigate and fix.
 
@@ -17,6 +17,10 @@ mise run setup
 mise run test
 mise run format:check
 ```
+
+To refresh Perl dependencies, run `mise run deps:update` and review `cpanfile.snapshot`.
+For security updates, raise the minimum versions in both `cpanfile` and `Makefile.PL`, including any affected transitive dependencies. CPAN installations use the distribution metadata from `Makefile.PL`.
+Verify the snapshot with `mise run setup` and `mise run test` in a clean checkout.
 
 Use indentation to show nesting. Across languages, use a single space wherever
 spacing is needed between tokens. Avoid padding keys, assignments, or comments
